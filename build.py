@@ -2,18 +2,20 @@
 """Build Puyo Puyo 2 (Mega Drive) with the 4-player EXT-port link.
 
 usage: build.py [--md ROM] [--arcade puyopuy2.zip] [-o OUT]
+       build.py --assemble   (after editing src/link.s)
 
-Needs GNU m68k binutils: m68k-linux-gnu-as/ld/objcopy/nm on PATH (Linux), or on
-Windows the same tools inside WSL (see README). The arcade packet layer is
-copied from the user's arcade program ROM at build time, so no Sega code
-lives in this repo.
+The build itself needs only Python: src/link.s is assembled ahead of time into
+src/link.bin and src/link_syms.json, with zeros where the tiles drawn from the
+MD ROM go, and the build writes those tiles in. --assemble needs GNU m68k
+binutils: m68k-linux-gnu-as/ld/objcopy/nm on PATH, or on Windows inside WSL.
+The arcade packet layer is copied from the user's arcade program ROM at build
+time, so no Sega code or graphics live in this repo.
 """
-import argparse, os, shlex, shutil, struct, subprocess, sys, tempfile, zipfile, zlib
+import argparse, json, os, shlex, shutil, struct, subprocess, sys, tempfile, zipfile, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PUYOPUY2E = os.path.join(HERE, '..', 'puyopuy2e')
-MD_ROM = os.path.join(PUYOPUY2E, 'Puyo Puyo 2 (Japan) (v1.1).md')
-ARCADE_ZIP = os.path.join(PUYOPUY2E, 'puyopuy2.zip')
+MD_ROM = os.path.join(HERE, 'Puyo Puyo 2 (Japan) (v1.1).md')    # the user's ROMs, next to this script
+ARCADE_ZIP = os.path.join(HERE, 'puyopuy2.zip')
 BASE = 0x120000            # link code; puyopuy2e uses 0x110000-0x118000
 C2_BASE = 0x124000         # copied arcade blocks
 ENTRY = {name: BASE + 4 * i for i, name in enumerate(
@@ -151,8 +153,6 @@ def hooks(syms):
         (0x15e94, bytes.fromhex('0839000000ffa13f'), jmp(syms['join_check']) + bytes.fromhex('4e71')),  # 1P join-in check: pull-in
         (0x166c0, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # join-in script's goto 2P VS
         (0x653a, bytes.fromhex('7000103900ffa13002000003e708'), jsr(syms['carby_pos']) + bytes.fromhex('4e71') * 4),  # Carbuncle on the 4P bar
-        (0x3308, bytes.fromhex('13f900ff481200ffa11c'), jsr(syms['match_type']) + bytes.fromhex('4e71') * 2),  # linked 4P: POINT
-        (0x3a1e, bytes.fromhex('0c39000100ffa118'), jsr(syms['banner_gate']) + bytes.fromhex('4e71')),  # linked 4P: no SET MATCH banner
         (0x2862, bytes.fromhex('24416100ec10'), jsr(syms['option_page'])),  # GAME OPTION page: credit icon
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
@@ -286,13 +286,21 @@ def run_tool(tool, args, cwd):
     return r.stdout
 
 
-def assemble(src, md):
-    font = md_font(md)
+# .incbin files of link.s: symbol at their start, size. Assembled as zeros (the sizes are
+# fixed, so the code around them does not move); the build fills them from the MD ROM.
+TILES = {'sign.bin': ('sign_tiles', len(SIGN_TEXT) * 3 * 22 * 32),
+         'lost.bin': ('lost_tiles', 18 * 4 * 32),
+         'credit.bin': ('credit_tile', 32)}
+LINK_BIN = os.path.join(HERE, 'src', 'link.bin')
+LINK_SYMS = os.path.join(HERE, 'src', 'link_syms.json')
+
+
+def assemble(src=os.path.join(HERE, 'src', 'link.s')):
+    """link.s -> (code with zeroed tiles, symbols); needs m68k binutils"""
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(src, os.path.join(tmp, 'link.s'))
-        open(os.path.join(tmp, 'sign.bin'), 'wb').write(sign_tiles(font))
-        open(os.path.join(tmp, 'lost.bin'), 'wb').write(lost_tiles(font))
-        open(os.path.join(tmp, 'credit.bin'), 'wb').write(credit_tile())
+        for name, (_, size) in TILES.items():
+            open(os.path.join(tmp, name), 'wb').write(bytes(size))
         syms = []
         for name, addr in C2_SYMS.items():
             syms += ['--defsym', '%s=0x%x' % (name, c2(addr))]
@@ -364,9 +372,22 @@ def md_checksum(rom):
     return sum(struct.unpack('>%dH' % ((len(rom) - 0x200) // 2), rom[0x200:])) & 0xffff
 
 
-def build(md, prog, src=os.path.join(HERE, 'src', 'link.s')):
+def link_code(md):
+    """the committed link code with the tiles drawn from the MD ROM written in"""
+    code = bytearray(open(LINK_BIN, 'rb').read())
+    syms = json.load(open(LINK_SYMS))
+    font = md_font(md)
+    tiles = {'sign.bin': sign_tiles(font), 'lost.bin': lost_tiles(font), 'credit.bin': credit_tile()}
+    for name, (sym, size) in TILES.items():
+        o = syms[sym] - BASE
+        assert len(tiles[name]) == size and code[o:o + size] == bytes(size), name + ': reassemble (build.py --assemble)'
+        code[o:o + size] = tiles[name]
+    return bytes(code), syms
+
+
+def build(md, prog):
     rom = bytearray(md)
-    code, syms = assemble(src, md)
+    code, syms = link_code(md)
     assert len(code) <= C2_BASE - BASE, 'link code overlaps the arcade blocks'
     blocks = c2_blocks(prog, syms)
     end = C2_BASE + len(blocks)
@@ -390,7 +411,14 @@ def main():
     ap.add_argument('--md', default=MD_ROM)
     ap.add_argument('--arcade', default=ARCADE_ZIP)
     ap.add_argument('-o', '--out', default=os.path.join(HERE, 'out', 'puyo2_link.md'))
+    ap.add_argument('--assemble', action='store_true', help='reassemble src/link.s (needs m68k binutils)')
     a = ap.parse_args()
+    if a.assemble:
+        code, syms = assemble()
+        open(LINK_BIN, 'wb').write(code)
+        json.dump(dict(sorted(syms.items())), open(LINK_SYMS, 'w'), indent=0)
+        print('wrote', LINK_BIN, 'and', LINK_SYMS)
+        return
     rom, _ = build(open(a.md, 'rb').read(), arcade_program(a.arcade))
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     open(a.out, 'wb').write(rom)

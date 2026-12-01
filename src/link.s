@@ -674,15 +674,6 @@ opts_restore:
 	movem.l	(sp)+,d0-d2/a1-a2
 1:	rts
 
-| MD $3a1e (cmpi.b #1,$ffa118; beq: no banner), level select: the "N SET MATCH" /
-| "BATTLE n OF m" banner. Not in linked 4P (the arcade's 4P match is one round
-| by default, so it never shows one). Z = no banner.
-banner_gate:
-	cmpi.b	#4,0xffa142
-	beq	1f
-	cmpi.b	#1,0xffa118
-1:	rts
-
 | MD $2862 (movea.l d1,a2; bsr $1476), GAME OPTION page text, d0 = page * 4:
 | the first page (its list now ends with the credit line, build.py) gets the
 | X icon at tile $0f4 first.
@@ -704,16 +695,6 @@ option_page:
 
 credit_tile:
 	.incbin	"credit.bin"
-
-| MD $3308, in the round counter setup ($32ec): the match type for $ffa11c.
-| Linked 4P is always POINT, as the arcade's (C2 $4a5e): the ranking screen
-| after each round, and 2P BATTLE COUNT rounds whose points decide the match.
-match_type:
-	move.b	OPT_MATCH,0xffa11c
-	cmpi.b	#4,0xffa142
-	bne	1f
-	clr.b	0xffa11c
-1:	rts
 
 | End of the slave's settings task (C2 $65b4 jmp $a4d2): the MD may have
 | filled a piece queue before the master's table arrived. Fill those again
