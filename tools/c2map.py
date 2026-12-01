@@ -185,7 +185,8 @@ def splice(prog, md, amap, g0, g1):
     # MD bytes replaced by the gap: from the end of the last aligned instruction before it
     k = max(a for a in c2i if a < g0 and a in amap)
     nxt = min(a for a in c2i if a > k)
-    lo, md_at = nxt, amap[k] + (nxt - k)
+    md_at = amap[k] + (nxt - k)
+    lo = max(g0, nxt)                      # a later start skips unwanted C2-only code
     targets = md_branch_targets(md)
     def blocked(at):                       # an MD branch lands inside the jmp we would write
         return any(at < t < at + 6 for t in targets)

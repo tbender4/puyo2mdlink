@@ -33,6 +33,20 @@ GAPS = [
     (0x4db4, 0x4df0),     # match start: install the $d42c and $d504 tasks
     (0x4f26, 0x4f2c), (0x5038, 0x503e), (0x5078, 0x507e),   # jsr $1911a: field summaries
     (0x532e, 0x5374), (0x53fa, 0x5436),   # round setup message (slot 8)
+    (0x7f82, 0x7f98),     # ready object: wait for the peer's round start ($38)
+    (0x7fda, 0x8006),     # ready object: button sends $78, or the peer's $78 starts us
+    (0x801a, 0x8022),     # ready object: local $f8 = both ready ($d42c task waits for it)
+    (0xc026, 0xc036),     # player topped out: message slot b
+    (0xc32a, 0xc352),     # player task start: summary dirty bits
+    (0xc63e, 0xc654),     # wait for the peer's slot c before continuing
+    (0xdb24, 0xdb98), (0xdc82, 0xdd28),   # round result (slot d)
+    (0xde7c, 0xdf36), (0xe044, 0xe0e0), (0xe100, 0xe110), (0xe186, 0xe196),  # match end (slot c; $e02c-$e044 is coin code)
+    (0xeb0a, 0xeb1c),
+]
+# Byte patches on copied C2 code: (C2 address, new bytes or ('jsr', symbol, bytes replaced)).
+# No C2 bytes are kept here to check against: arcade_program() checks the ROM's CRCs instead.
+PATCHES = [
+    (0x7fdc, bytes.fromhex('0070')),   # andi.b #3,d0 on the pads: MD buttons A/B/C are bits 4-6
 ]
 # Reviewed, still to splice: $6338/$6358 handicap screen (guard
 # needed, MD's own $ff480e logic shares the path), $64ae settings task, $7f0e,
@@ -86,7 +100,7 @@ C2_SYMS = {'c2_parser': 0x18386, 'c2_builder': 0x1853c, 'c2_match': 0xd42c,
            'c2_panel': 0xd504, 'c2_summary': 0x1911a}
 
 # (MD address, original bytes, new bytes)
-def hooks():
+def hooks(syms):
     jsr = lambda a: b'\x4e\xb9' + struct.pack('>I', a)
     jmp = lambda a: b'\x4e\xf9' + struct.pack('>I', a)
     return [
@@ -95,6 +109,7 @@ def hooks():
         (0x750, bytes.fromhex('4eb90001b0fe'), jsr(ENTRY['vbl'])),
         (0x89b2, bytes.fromhex('41f900ffd000'), jsr(ENTRY['tasks_pre'])),
         (0x89ec, bytes.fromhex('203900ffa184'), jmp(ENTRY['tasks_post'])),
+        (0x161b6, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # 2P VS menu entry
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
 
@@ -148,6 +163,9 @@ def c2_blocks(prog, syms):
         out += prog[lo:hi]
         if ret is not None:
             out += b'\x4e\xf9' + struct.pack('>I', ret)
+    for addr, new in PATCHES:
+        o = c2(addr) - C2_BASE
+        out[o:o + len(new)] = new
     end = C2_BASE + len(out)
     veneers = {}
     def far(target):  # address of a 'jmp target' veneer
@@ -192,7 +210,7 @@ def build(md, prog, src=os.path.join(HERE, 'src', 'link.s')):
     assert len(rom) >= end and all(b == 0xff for b in rom[BASE:end]), 'target area not free'
     rom[BASE:BASE + len(code)] = code
     rom[C2_BASE:end] = blocks
-    for addr, old, new in hooks():
+    for addr, old, new in hooks(syms):
         assert rom[addr:addr + len(old)] == old, 'unexpected bytes at %x' % addr
         rom[addr:addr + len(new)] = new
     struct.pack_into('>H', rom, 0x18e, md_checksum(rom))

@@ -7,6 +7,19 @@ SPLICES = [
     (0x5078, 0x5086, 0x38c8, 0x38d0, '610052226100'),
     (0x532e, 0x5374, 0x3b78, 0x3b8e, '383c80006100'),
     (0x53fa, 0x5438, 0x3c14, 0x3c24, '61000148103c'),
+    (0x7f82, 0x7f9e, 0x65a8, 0x65ae, '103900ffd087'),
+    (0x7fda, 0x800c, 0x65ea, 0x65fa, '020000706704'),
+    (0x801a, 0x8028, 0x6608, 0x660e, '303900ffd094'),
+    (0xc026, 0xc040, 0xa3c0, 0xa3ca, '103c00614ef9'),
+    (0xc32a, 0xc35c, 0xa6b4, 0xa6be, '4228002b4eb9'),
+    (0xc63e, 0xc658, 0xa924, 0xa92c, '6700121e303c'),
+    (0xdb24, 0xdbe0, 0xb79a, 0xb82a, '670000066100'),
+    (0xdc82, 0xdd2e, 0xb8cc, 0xb8d2, '4eb900008b2e'),
+    (0xde7c, 0xdf36, 0xba10, 0xba48, '0839000400ff'),
+    (0xe044, 0xe0e0, 0xbade, 0xbaec, '423900ffa055'),
+    (0xe100, 0xe118, 0xbb0c, 0xbb14, '13fc000100ff'),
+    (0xe186, 0xe19e, 0xbb70, 0xbb78, '022800fc0007'),
+    (0xeb02, 0xeb1e, 0xc4dc, 0xc4ea, '0c39000200ff'),
 ]
 
 # RELOCS: (C2 instruction, kind, target); target = MD address or ('c2', C2 address)
@@ -93,4 +106,29 @@ RELOCS = [
     (0x5370, 'bsr', 0x8aec),  # C2 target $a506
     (0x53fa, 'bsr', 0x3d5e),  # C2 target $5572
     (0x5402, 'abs', 0x1b1b8),  # C2 target $1f374
+    (0x7f94, 'bcc', 0x674a),  # C2 target $8152
+    (0xc03a, 'abs', 0x1b1b8),  # C2 target $1f374
+    (0xc356, 'abs', 0x8aec),  # C2 target $a506
+    (0xc650, 'bcc', 0xbb44),  # C2 target $e15a
+    (0xdb28, 'bsr', 0xbc12),  # C2 target $e238
+    (0xdb9e, 'abs', 0x1b1e8),  # C2 target $1f3ac
+    (0xdba4, 'bsr', 0xbe0a),  # C2 target $e430
+    (0xdbdc, 'bsr', 0xbbf0),  # C2 target $e216
+    (0xdc8e, 'abs', 0x8b2e),  # C2 target $a548
+    (0xdc9c, 'bcc', 0xbb44),  # C2 target $e15a
+    (0xdca6, 'bcc', 0xbb44),  # C2 target $e15a
+    (0xdcfa, 'bsr', 0x8aec),  # C2 target $a506
+    (0xdd06, 'bcc', 0xbb44),  # C2 target $e15a
+    (0xdd28, 'abs', 0x8b2e),  # C2 target $a548
+    (0xdea0, 'bsr', 0x8aec),  # C2 target $a506
+    (0xdeac, 'bcc', 0xbb44),  # C2 target $e15a
+    (0xdeba, 'bcc', 0xbb44),  # C2 target $e15a
+    (0xdef2, 'abs', 0x8aec),  # C2 target $a506
+    (0xdf10, 'bcc', 0xbb44),  # C2 target $e15a
+    (0xdf2a, 'abs', 0x8ab8),  # C2 target $a4d2
+    (0xdf30, 'abs', 0x120018),  # C2 target $46a2
+    (0xe06c, 'abs', ('c2', 110550)),  # C2 target $1afd6
+    (0xe072, 'abs', 0x8ab8),  # C2 target $a4d2
+    (0xe08c, 'bsr', 0x8b2e),  # C2 target $a548
+    (0xe0a4, 'bcc', 0xbb44),  # C2 target $e15a
 ]

@@ -132,7 +132,13 @@ tasks_post:
 	beq	1f
 	movea.l	d0,a0
 	jsr	(a0)
-1:	lea	TCB_TX,a0
+| The arcade code queues some game messages (e.g. the ready screen's $78)
+| in every mode; only linked 4P may send them. Packet bits 2-5 are those
+| messages; the heartbeat and status bits stay.
+1:	cmpi.b	#4,0xffa142
+	beq	2f
+	andi.b	#0xc3,REQFLAGS
+2:	lea	TCB_TX,a0
 run_tcb:
 	tst.b	(a0)
 	beq	1f
@@ -473,3 +479,16 @@ start_byte:
 	bne	6f
 	move.b	#2,L_PHASE		| empty frame: body phase ends at once
 6:	rts
+
+| Script for the 2P VS menu entry (switch table at MD $161b6): with the link
+| up take the MD's own unused 4P start ($163a8: $ffa142 = 4, all four players
+| present), else the normal 2P VS script. Op 23 = goto if byte at addr == value.
+	.even
+vs_script:
+	.word	23, 0x00ff, 0xa500
+	.byte	0x81, 0
+	.word	0x0001, 0x63a8
+	.word	23, 0x00ff, 0xa500
+	.byte	0x82, 0
+	.word	0x0001, 0x63a8
+	.word	6, 0x0001, 0x63e0
