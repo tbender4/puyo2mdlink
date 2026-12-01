@@ -86,6 +86,18 @@ RELOCS = [
     (0xd9d0, 'bcc', 0xbb44),  # C2 target $e15a
     (0xda66, 'bcc', 0xbb44),  # C2 target $e15a
     (0x19122, 'bcc', 0x120018),  # C2 target $18812
+    (0x64be, 'bsr', 0x8aec),  # C2 target $a506
+    (0x64cc, 'bcc', 0x4bec),  # C2 target $6474
+    (0x64d6, 'bsr', 0x8aec),  # C2 target $a506
+    (0x64e2, 'bcc', 0x4bec),  # C2 target $6474
+    (0x6520, 'bcc', 0x4bec),  # C2 target $6474
+    (0x6524, 'bsr', 0x8b2e),  # C2 target $a548
+    (0x654c, 'abs', 0x8ab8),  # C2 target $a4d2
+    (0x656c, 'bsr', 0x8aec),  # C2 target $a506
+    (0x657a, 'bcc', 0x4bec),  # C2 target $6474
+    (0x65b4, 'abs', 'slave_done'),  # fixed by hand
+    (0x65c6, 'bcc', 0x4bec),  # C2 target $6474
+    (0x65d0, 'bcc', 0x4bec),  # C2 target $6474
     (0x4dba, 'abs', ('c2', 54316)),  # C2 target $d42c
     (0x4dc0, 'bsr', 0x8a54),  # C2 target $a46e
     (0x4dd0, 'abs', ('c2', 54532)),  # C2 target $d504

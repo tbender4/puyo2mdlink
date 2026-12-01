@@ -72,7 +72,7 @@ frames from boot (one linked match with the input exerciser):
 | frame | sent (writer PC) | received | meaning so far |
 |---|---|---|---|
 | 246-723 | slot 3: `$03` `$13` `$33` `$73` `$83` `$93` (`$188d8-$18d36`, lobby task `$188fc`) | peer's slot 3 in step | lobby: join, `$ffa13e/$ffa13f` = player count / present mask (ends 4 / `$0f`) |
-| 723-811 | slot 4: `$04`, `$84` (`$18d6e`, `$2429a`) | `$04`/`$84` | character select sync (arcade-only screens) |
+| 723-811 | slot 4: `$04`, `$84` (`$18d6e`, `$2429a`) | `$04`/`$84` | rule select (C2 `$241ac`): one shared cursor over 3 rules, owned by the master. The slave sends its stick each frame (`$04`, `+$10` left, `+$20` right; `$84` = button); the master moves the cursor with both cabinets' sticks and sends `$44` + cursor; either cabinet's button, or the timer, confirms (`$84` + cursor). The slave's screen mirrors the master's cursor. |
 | 928-966 | slot 6: `$26` arg `$ffa118` (`$6530`), slot 8: `$28` arg (`$5340`) | `$16`, `$28` | match settings, round setup |
 | 1027 | slot 8: `$38` (`$d470`, task `$d42c`) | `$38` | round start |
 | 1081-1085 | slot 8: `$78` (`$7ffa`); local `$f8` (`$8022`); slot b: `$0b` (`$d49c`) | `$78` | both pressed / ready; `$ffa506` = `$0b` = match running |
@@ -82,6 +82,6 @@ frames from boot (one linked match with the input exerciser):
 
 So the round flow needs the gameplay gaps (`$532e`, `$627e-$65e6`, `$7f0e-$802e`,
 `$c026`, `$c32a`, `$c5b0`, `$d42c-$da74`, `$db24`, `$dc82`, `$de7c-$e196`, `$eb0a`);
-the lobby (`$188fc`) and character select (`$237b8` gap) are coin-op screens the
+the lobby (`$188fc`) and rule select (`$237b8` gap, horizontal 3-rule carousel) are arcade screens the
 MD needs its own small replacement for (end state: slot 3 at `$93`, slot 4 at `$84`,
 `$ffa13e` = 4, `$ffa13f` = `$0f`).

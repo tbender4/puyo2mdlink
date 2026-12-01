@@ -28,6 +28,7 @@ BLOCKS = [
     (0x0d42c, 0x0da74),   # in-match link tasks ($d42c control, $d504 panel), attack packets
     (0x1911a, 0x19318),   # field summary producer, 3P/4P mini field drawing
     (0x0e24a, 0x0e28a),   # panel label descriptors and one tile (pc-relative data)
+    (0x064b2, 0x065e8),   # settings task: master's piece table and level to the slave (slot 6)
 ]
 GAPS = [
     (0x4db4, 0x4df0),     # match start: install the $d42c and $d504 tasks
@@ -46,7 +47,14 @@ GAPS = [
 # Byte patches on copied C2 code: (C2 address, new bytes or ('jsr', symbol, bytes replaced)).
 # No C2 bytes are kept here to check against: arcade_program() checks the ROM's CRCs instead.
 PATCHES = [
-    (0x7fdc, bytes.fromhex('0070')),   # andi.b #3,d0 on the pads: MD buttons A/B/C are bits 4-6
+    (0x7fdc, bytes.fromhex('0070')),
+    # packet builder: queues up to 40 bytes below 228 pending, which can pass the
+    # 255-byte ring; below 215 it cannot (214 + 40 = 254)
+    (0x18580, bytes.fromhex('00d7')),
+    # settings task: clr.b $ffa055 would release the MD script's wait for the round;
+    # clear a spare driver byte instead (the MD script never waits for this task)
+    (0x6548, bytes.fromhex('00ffa571')),
+    (0x65b0, bytes.fromhex('00ffa571')),   # andi.b #3,d0 on the pads: MD buttons A/B/C are bits 4-6
 ]
 # Reviewed, still to splice: $6338/$6358 handicap screen (guard
 # needed, MD's own $ff480e logic shares the path), $64ae settings task, $7f0e,
@@ -68,7 +76,10 @@ TARGET_FIX = {
     0x16ce: 'free_play',              # credit check: the MD has no coins
     0x1706: C2_RTS,                   # take a credit
 }
-RELOC_FIX = {0x183bc: ('bra', ENTRY['link_restart'])}   # beq $181ea: skip the link-down screen
+RELOC_FIX = {
+    0x183bc: ('bra', ENTRY['link_restart']),   # beq $181ea: skip the link-down screen
+    0x65b4: ('abs', 'slave_done'),             # slave's settings task end: refill the piece queues
+}
 # code addresses stored as data: the $d42c task's state table ($ffa506), 16 entries
 LONGS = [(0xd4c4 + 4 * i, ('c2', 0xd95a) if i == 11 else 0xbb44) for i in range(16)]
 
@@ -97,7 +108,7 @@ def c2(addr):
 
 
 C2_SYMS = {'c2_parser': 0x18386, 'c2_builder': 0x1853c, 'c2_match': 0xd42c,
-           'c2_panel': 0xd504, 'c2_summary': 0x1911a}
+           'c2_panel': 0xd504, 'c2_summary': 0x1911a, 'c2_settings': 0x64b2}
 
 # (MD address, original bytes, new bytes)
 def hooks(syms):
@@ -110,6 +121,10 @@ def hooks(syms):
         (0x89b2, bytes.fromhex('41f900ffd000'), jsr(ENTRY['tasks_pre'])),
         (0x89ec, bytes.fromhex('203900ffa184'), jmp(ENTRY['tasks_post'])),
         (0x161b6, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # 2P VS menu entry
+        (0x24fc6, bytes.fromhex('123900fff071'), jmp(syms['rule_input'])),  # rule select input
+        (0x16430, bytes.fromhex('00016a20'), struct.pack('>I', syms['rule_hook'])),  # script: rule select result
+        (0x4ad2, bytes.fromhex('45fa011a6100011e'), jmp(syms['round_hook']) + bytes.fromhex('4e71')),
+        (0x4ae4, bytes.fromhex('74040c39000500ff480e'), jmp(syms['handicap_hook']) + bytes.fromhex('4e714e71')),
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
 

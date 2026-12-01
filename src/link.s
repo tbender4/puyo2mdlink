@@ -321,6 +321,11 @@ link_up:
 	clr.w	RXHDR
 	clr.b	REQFLAGS
 	clr.w	WATCHDOG
+	clr.b	RXSLOT7			| rule messages: may arrive before the slave asks
+	clr.b	RXSLOT4
+	clr.b	RXSLOT9
+	clr.b	L_PADS
+	clr.b	L_CURSOR
 	clr.b	L_NIB
 	clr.b	L_WAIT
 	clr.b	L_CREDIT		| until the peer's first frame
@@ -492,3 +497,197 @@ vs_script:
 	.byte	0x82, 0
 	.word	0x0001, 0x63a8
 	.word	6, 0x0001, 0x63e0
+
+| MD $4ae4 (moveq #4,d2; cmpi.b #5,$ff480e): C2 $6358-$637c in linked 4P
+| starts the arcade task that sends the master's piece table and level to
+| the slave ($64b2); the slave returns without generating its own table.
+| Otherwise the MD's own colour count check runs as before.
+	.equ	MD_ALLOC, 0x89fa	| C2 $a414: a1 = routine, new TCB in a1
+handicap_hook:
+	cmpi.b	#4,0xffa142
+	bne	1f
+	lea	c2_settings,a1		| not C2's st $ffa055: the MD script does not wait for it
+	jsr	MD_ALLOC
+	cmpi.b	#0x82,LINKFLAG
+	bne	1f
+	rts				| slave: the master's table arrives over the link
+1:	moveq	#4,d2
+	cmpi.b	#5,0xff480e
+	jmp	0x4aee			| bcs.b $4b02 uses these flags
+
+| MD $4ad2 (lea $4bee(pc),a2; bsr $4bf6), entry of the round's colour setup:
+| C2 $6338 first resets the peer's slot 8 message, so last round's $78 cannot
+| start this round.
+round_hook:
+	clr.b	0xffa7b0
+	move.b	#0x22,0xffa7b1
+	lea	0x4bee,a2
+	jsr	0x4bf6
+	jmp	0x4ada
+
+| MD-only rule select: the master's choice counts. Replaces the script's call
+| of MD $16a20 (cursor $ffa05a -> rule $ffa105, board $ffa108) after the rule
+| select screen. The master sends its cursor as message slot 7 (unused by the
+| arcade); the slave re-runs this call every frame until it arrives.
+	.equ	CURSOR,   0xffa05a
+	.equ	MSG,      0xffa530
+	.equ	RXSLOT7,  0xffa7ae	| peer's slot 7 message and argument
+	.equ	SCRIPT_PC, 0xffa050
+	.equ	SCRIPT_STOP, 0xffa056
+rule_hook:
+	cmpi.b	#4,0xffa142
+	bne	9f
+	tst.b	LINKFLAG
+	bpl	9f
+	cmpi.b	#0x82,LINKFLAG
+	beq	2f
+	bsr	cursor_send		| master: the confirm from rule_input goes first
+	tst.b	L_CURSOR
+	bne	8f
+	btst	#2,REQFLAGS		| the message mailbox must be free
+	bne	8f
+	move.b	#0x07,MSG
+	move.b	CURSOR,MSG+1
+	bset	#2,REQFLAGS
+	bra	9f
+2:	moveq	#0x0f,d0		| slave: wait for slot 7
+	and.b	RXSLOT7,d0
+	cmpi.b	#7,d0
+	bne	8f
+	move.b	RXSLOT7+1,CURSOR
+	clr.b	RXSLOT7
+9:	clr.b	RXSLOT4			| leftovers of the rule screen
+	clr.b	RXSLOT9
+	clr.b	L_PADS
+	jmp	0x16a20
+8:	subq.l	#6,SCRIPT_PC		| run this call op again next frame
+	st	SCRIPT_STOP
+	rts
+
+| End of the slave's settings task (C2 $65b4 jmp $a4d2): the MD may have
+| filled a piece queue before the master's table arrived. Fill those again
+| from the start of the synced table, like MD $4ce0-$4d12.
+	.equ	MD_FETCH, 0x4c5c	| d0/d1 = next pair; a0 = player task, a1 = queue
+	.equ	MD_ENDTASK, 0x8ab8	| C2 $a4d2: end the running task
+slave_done:
+	move.l	a0,-(sp)		| our TCB: MD_ENDTASK clears whatever a0 points at
+	lea	0xff85a0,a1
+	bsr	1f
+	lea	0xff8da0,a1
+	bsr	1f
+	movea.l	(sp)+,a0
+	jmp	MD_ENDTASK
+| a1 = queue: find its player task (TCB +$32 points at the queue); none yet
+| means the MD has not filled this queue either
+1:	lea	0xffd000,a0
+	move.w	#127,d3
+3:	tst.b	(a0)
+	beq	4f
+	cmpa.l	0x32(a0),a1
+	beq	5f
+4:	lea	0x40(a0),a0
+	dbra	d3,3b
+	rts
+5:	clr.w	8(a1)
+	moveq	#4,d2
+2:	jsr	MD_FETCH
+	move.b	d0,(a1,d2.w)
+	move.b	d1,1(a1,d2.w)
+	subq.w	#2,d2
+	bcc	2b
+	rts
+
+| MD rule select input (MD $24fc6, per frame, a0 = screen task, cursor at
+| $26(a0)), linked 4P works like the arcade's (C2 $241ac): one cursor owned by
+| the master, moved by the pads of both consoles. The slave forwards its new
+| pad presses on slot 4 and mirrors the master's cursor from slot 9 ($49 moved,
+| $89 confirmed); the master sends slot 9 after every move or confirm.
+	.equ	PADS1,    0xfff071	| new presses: bits 0-3 up/down/left/right, 4-7 buttons
+	.equ	PADS2,    0xfff077
+	.equ	RXSLOT4,  0xffa7a8
+	.equ	RXSLOT9,  0xffa7b2
+	.equ	L_PADS,   0xffa572	| slave: presses not yet sent
+	.equ	L_CURSOR, 0xffa573	| master: cursor message waiting for the mailbox (bit7 = pending)
+rule_input:
+	move.b	PADS1,d1
+	cmpi.b	#4,0xffa142
+	bne	9f
+	tst.b	LINKFLAG
+	bpl	9f
+	or.b	PADS2,d1
+	cmpi.b	#0x82,LINKFLAG
+	beq	5f
+| master
+	bsr	cursor_send		| a move from an earlier frame may still be waiting
+	moveq	#0x0f,d0
+	and.b	RXSLOT4,d0
+	cmpi.b	#4,d0
+	bne	1f
+	or.b	RXSLOT4+1,d1		| the slave's presses
+	clr.b	RXSLOT4
+1:	move.b	d1,d0
+	andi.b	#0xf0,d0
+	beq	2f
+	move.b	0x26(a0),d0		| confirm: tell the slave, then the MD confirm
+	ori.b	#0x80,d0
+	move.b	d0,L_CURSOR
+	bsr	cursor_send
+	jmp	0x250f4
+2:	move.b	0x26(a0),-(sp)
+	jsr	0x24fd2			| MD moves the cursor (returns with rts)
+	move.b	(sp)+,d0
+	cmp.b	0x26(a0),d0
+	beq	3f
+	move.b	0x26(a0),L_CURSOR
+	bset	#6,L_CURSOR		| moved, not confirmed
+	bsr	cursor_send
+3:	rts
+| slave
+5:	or.b	d1,L_PADS		| never acts on its own pads
+	beq	6f
+	btst	#2,REQFLAGS
+	bne	6f
+	move.b	#0x04,MSG
+	move.b	L_PADS,MSG+1
+	clr.b	L_PADS
+	bset	#2,REQFLAGS
+6:	moveq	#0x0f,d0
+	and.b	RXSLOT9,d0
+	cmpi.b	#9,d0
+	bne	3b
+	move.b	RXSLOT9,d2		| state: $40 moved, $80 confirmed
+	clr.b	RXSLOT9
+	move.b	RXSLOT9+1,d1		| master's cursor
+	move.b	0x26(a0),d0
+	cmp.b	d1,d0
+	beq	7f
+	move.b	d1,0x26(a0)
+	movem.l	d1-d2,-(sp)
+	jsr	0x24e1e			| dim the old board (d0 = old cursor)
+	move.l	(sp),d0
+	jsr	0x24df6			| highlight the new one
+	move.l	(sp),d0
+	jsr	0x24e42			| and show its description
+	moveq	#0x51,d0
+	jsr	0x1b1b8
+	movem.l	(sp)+,d1-d2
+7:	tst.b	d2
+	bpl	3b
+	jmp	0x250f4			| the master confirmed
+9:	jmp	0x24fcc			| not linked: the MD's own input
+
+| master: send L_CURSOR (bit7 confirm, bit6 move, low 3 bits cursor) on slot 9
+cursor_send:
+	move.b	L_CURSOR,d0
+	andi.b	#0xc0,d0
+	beq	1f
+	btst	#2,REQFLAGS
+	bne	1f
+	ori.b	#0x09,d0
+	move.b	d0,MSG
+	moveq	#7,d0
+	and.b	L_CURSOR,d0
+	move.b	d0,MSG+1
+	clr.b	L_CURSOR
+	bset	#2,REQFLAGS
+1:	rts
