@@ -916,6 +916,7 @@ pause_gate:
 	.equ	L_PROBE2, 0xffa7ca	| port 2
 	.equ	L_MINE,   0xffa7cb	| this console's pads: bit 0 port 1, bit 1 port 2
 	.equ	L_PEER,   0xffa7cc	| the other console's, from its $25 / $45
+	.equ	L_GOTIME, 0xffa7cd	| master: frames waiting for the slave's answer
 	.equ	MD_YIELD, 0x8aec
 	.equ	VS_LOCAL, 0x163e0	| MD's own 2P VS script
 	.equ	VS_LINKED, 0x163a8	| MD's unused 4P start
@@ -1007,11 +1008,11 @@ link_menu:
 	move.b	#0x81,L_GO		| accepted: confirm here too
 	ori.b	#0x10,d1
 	bra	6f
-12:	cmpi.b	#0x65,d4		| refused, or no longer ready
+12:	cmpi.b	#0x65,d4		| refused
 	beq	13f
-	cmpi.b	#0x35,d4
-	bne	7f
-13:	clr.b	L_GO
+	addq.b	#1,L_GOTIME		| a $35 is no answer (the slave may turn LINK back on and
+	bne	7f			| accept): give up only after 256 frames, past the link's
+13:	clr.b	L_GO			| 240-frame stall, so the slave has left the menu
 	bra	7f
 5:	tst.b	d3
 	beq	6f
@@ -1027,6 +1028,7 @@ link_menu:
 	bne	7f
 	move.b	#0x25,MSG		| start? the slave answers $45 or $65
 	bset	#2,REQFLAGS
+	clr.b	L_GOTIME
 	move.b	#1,L_GO
 	bra	7f
 | power-on slave: asks the master, answers its start
