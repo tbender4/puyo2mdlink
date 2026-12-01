@@ -596,7 +596,11 @@ rule_hook:
 	st	L_STEP
 	bra	8f
 1:	clr.b	L_STEP			| step 1: match options
-	move.b	#0x1e,MSG
+	moveq	#0x1e,d0
+	tst.b	OPT_SOUSAI
+	beq	3f
+	moveq	#0x3e,d0		| bit 5: SOUSAI on
+3:	move.b	d0,MSG
 	bsr	opts_pack
 	move.b	d0,MSG+1
 	bset	#2,REQFLAGS
@@ -605,12 +609,12 @@ rule_hook:
 	and.b	RXSLOT7,d0
 	cmpi.b	#7,d0
 	bne	8f
-	cmpi.b	#0x1e,RXSLOT14
+	moveq	#-0x21,d0		| $1e / $3e
+	and.b	RXSLOT14,d0
+	cmpi.b	#0x1e,d0
 	bne	8f
 	move.b	RXSLOT7+1,CURSOR
 	clr.b	RXSLOT7
-	move.b	RXSLOT14+1,d0
-	clr.b	RXSLOT14
 	bsr	opts_apply
 9:	clr.b	RXSLOT4			| leftovers of the rule screen
 	clr.b	RXSLOT9
@@ -621,32 +625,43 @@ rule_hook:
 	rts
 
 | MD options that change play, master's for the match: MARGIN TIME index
-| ($ff4803), SOUSAI ($ff4812), RENSA SIBARI ($ff4817). Packed margin<<4 |
-| rensa<<1 | sousai. The slave keeps its own in L_OPTBAK, put back when it
-| leaves linked play (opts_restore).
+| ($ff4803), match type ($ff4812: 1 SENSYU = first to N wins, 0 POINT; copied
+| to $ffa11c), RENSA SIBARI ($ff4817), SOUSAI ($ff480c, ON / OFF). Slot 14:
+| message $1e, | $20 with SOUSAI on; argument margin<<4 | rensa<<1 | match.
+| The slave keeps its own in L_OPTBAK / L_SOUBAK, put back when it leaves
+| linked play (opts_restore).
 	.equ	OPT_MARGIN, 0xff4803
-	.equ	OPT_SOUSAI, 0xff4812
+	.equ	OPT_MATCH,  0xff4812
 	.equ	OPT_RENSA,  0xff4817
+	.equ	OPT_SOUSAI, 0xff480c
+	.equ	L_SOUBAK, 0xffa7d3	| slave: own SOUSAI
 	.equ	RXSLOT14, 0xffa7bc
 	.equ	L_STEP,   0xffa576	| rule_hook: rule sent, options next
-	.equ	L_OPTBAK, 0xffa577	| slave: own margin, sousai, rensa, then 1 = saved
+	.equ	L_OPTBAK, 0xffa577	| slave: own margin, match, rensa, then $ff = saved
 opts_pack:
 	move.b	OPT_MARGIN,d0
 	lsl.b	#3,d0
 	or.b	OPT_RENSA,d0
 	add.b	d0,d0
-	or.b	OPT_SOUSAI,d0
+	or.b	OPT_MATCH,d0
 	rts
+| the master's slot 14 message (consumed) -> the options
 opts_apply:
 	tst.b	L_OPTBAK+3
 	bne	1f
 	move.b	OPT_MARGIN,L_OPTBAK
-	move.b	OPT_SOUSAI,L_OPTBAK+1
+	move.b	OPT_MATCH,L_OPTBAK+1
 	move.b	OPT_RENSA,L_OPTBAK+2
+	move.b	OPT_SOUSAI,L_SOUBAK
 	st	L_OPTBAK+3
-1:	moveq	#1,d1
-	and.b	d0,d1
+1:	move.b	RXSLOT14,d1		| $1e / $3e (rule_hook checked) -> SOUSAI 0 / 1
+	lsr.b	#5,d1
 	move.b	d1,OPT_SOUSAI
+	move.b	RXSLOT14+1,d0
+	clr.b	RXSLOT14
+	moveq	#1,d1
+	and.b	d0,d1
+	move.b	d1,OPT_MATCH
 	moveq	#0x0e,d1
 	and.b	d0,d1
 	lsr.b	#1,d1
@@ -658,8 +673,9 @@ opts_restore:
 	tst.b	L_OPTBAK+3
 	beq	1f
 	move.b	L_OPTBAK,OPT_MARGIN
-	move.b	L_OPTBAK+1,OPT_SOUSAI
+	move.b	L_OPTBAK+1,OPT_MATCH
 	move.b	L_OPTBAK+2,OPT_RENSA
+	move.b	L_SOUBAK,OPT_SOUSAI
 	clr.b	L_OPTBAK+3
 	movem.l	d0-d2/a1-a2,-(sp)
 	jsr	0x1806			| MD: save block checksum and backup copy
