@@ -31,6 +31,12 @@ BLOCKS = [
     (0x0e24a, 0x0e28a),   # panel label descriptors and one tile (pc-relative data)
     (0x064b2, 0x065e8),   # settings task: master's piece table and level to the slave (slot 6)
 ]
+DATA = [                  # tables inside the copied ranges (test_build: no dc.w elsewhere)
+    (0x0d8ea, 0x0d95a),   # panel tile map
+    (0x191aa, 0x191c2),   # mini field offsets
+    (0x1926a, 0x192b2),   # mini field tile table
+    (0x0e24a, 0x0e28a),   # panel labels
+]
 GAPS = [
     (0x4db4, 0x4df0),     # match start: install the $d42c and $d504 tasks
     (0x4f26, 0x4f2c), (0x5038, 0x503e), (0x5078, 0x507e),   # jsr $1911a: field summaries

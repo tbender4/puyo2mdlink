@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Rechecks build.RELOCS: disassembles the copied arcade blocks and asserts
-that every branch, call or code address leaving them is relocated.
+that every branch, call or code address leaving them is relocated and
+that nothing undecodable sits outside build.DATA.
 Needs: pip install capstone. usage: test_build.py [--arcade puyopuy2.zip]"""
 import os, sys
 
@@ -18,6 +19,9 @@ def main():
     want = {a for a, _, _ in build.RELOCS}
     assert found == want, 'unrelocated %s, stale %s' % (
         sorted(map(hex, found - want)), sorted(map(hex, want - found)))
+    bad = [hex(pc) for lo, hi in ranges for pc, _, m, _ in c2map.lin(prog, lo, hi)
+           if m == 'dc.w' and not any(a <= pc < b for a, b in build.DATA)]
+    assert not bad, 'undecodable words outside build.DATA: %s' % bad
     print('ok: %d external references, all accounted for' % len(found))
 
 
