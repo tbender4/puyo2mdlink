@@ -63,3 +63,25 @@ Per frame: send the 4-byte attack packet (`$da1e`) unless pending, draw the
 remote summaries that changed (dirty bits at +$24 of `$ffa650`/`$ffa6a0`),
 then queue one dirty local summary part as the 14-byte bit-4 packet
 (round robin over 6 parts with `$ffa518`).
+
+## Link messages, observed (two arcade cabinets via puyo2link, `capture/md4p/arcade_pair.ps1`)
+Bit-2 packet = `$ffa530` (message) + `$ffa531` (argument). Low nibble = slot,
+high nibble = state; the peer's copy lands at `$ffa7a0 + 2 * slot`. Master side,
+frames from boot (one linked match with the input exerciser):
+
+| frame | sent (writer PC) | received | meaning so far |
+|---|---|---|---|
+| 246-723 | slot 3: `$03` `$13` `$33` `$73` `$83` `$93` (`$188d8-$18d36`, lobby task `$188fc`) | peer's slot 3 in step | lobby: join, `$ffa13e/$ffa13f` = player count / present mask (ends 4 / `$0f`) |
+| 723-811 | slot 4: `$04`, `$84` (`$18d6e`, `$2429a`) | `$04`/`$84` | character select sync (arcade-only screens) |
+| 928-966 | slot 6: `$26` arg `$ffa118` (`$6530`), slot 8: `$28` arg (`$5340`) | `$16`, `$28` | match settings, round setup |
+| 1027 | slot 8: `$38` (`$d470`, task `$d42c`) | `$38` | round start |
+| 1081-1085 | slot 8: `$78` (`$7ffa`); local `$f8` (`$8022`); slot b: `$0b` (`$d49c`) | `$78` | both pressed / ready; `$ffa506` = `$0b` = match running |
+| 4657-6836 | slot b: `$1b`, `$9b` (`$c030`, `$e190`) | `$2b`, `$3b` | players topping out (`$ffa143` counts survivors) |
+| 6837-6850 | slot d: `$1d` arg, `$0d` (`$db3c`, `$dccc`) | `$1d`, `$0d` | round result |
+| 7000-7647 | slot c: `$4c`, `$6c` (`$de98`, `$e108`) | `$4c`, `$6c` | match end / continue, then back to the lobby (`$03`) |
+
+So the round flow needs the gameplay gaps (`$532e`, `$627e-$65e6`, `$7f0e-$802e`,
+`$c026`, `$c32a`, `$c5b0`, `$d42c-$da74`, `$db24`, `$dc82`, `$de7c-$e196`, `$eb0a`);
+the lobby (`$188fc`) and character select (`$237b8` gap) are coin-op screens the
+MD needs its own small replacement for (end state: slot 3 at `$93`, slot 4 at `$84`,
+`$ffa13e` = 4, `$ffa13f` = `$0f`).

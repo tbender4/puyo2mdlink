@@ -19,26 +19,71 @@ ENTRY = {name: BASE + 4 * i for i, name in enumerate(
     ('boot', 'waitvbl', 'vbl', 'tasks_pre', 'tasks_post', 'link_restart'))}
 C2_RTS = BASE + 24         # 'rts' after the entry table
 
-# arcade blocks: C2 $18386-$186e0 (RX parser loop, packet builder, ring
-# helpers, attack accumulators) and $1afdc-$1b04c (local status byte)
-PARSER = (0x18386, 0x186e0)
-STATUS = (0x1afdc, 0x1b04c)
-C2_ADDR = {PARSER[0]: C2_BASE, STATUS[0]: C2_BASE + PARSER[1] - PARSER[0]}
-C2_BUILDER = C2_BASE + 0x1853c - PARSER[0]
-
-# (C2 instruction address, kind, new target). Every reference that leaves the
-# copied blocks; tests/test_build.py rechecks this list with a disassembler.
-RELOCS = [
-    (0x18386, 'abs', C2_ADDR[STATUS[0]]),   # C2 target $1afdc: status byte
-    (0x1838c, 'abs', 0x8aec),               # C2 target $a506: task yield
-    (0x183bc, 'bra', ENTRY['link_restart']),  # C2 target $181ea; link-down screen skipped
-    (0x183d2, 'bra', ENTRY['link_restart']),  # C2 target $181ea
-    (0x183de, 'bcc', C2_RTS),               # early exits to $18812 (rts)
-    (0x1842e, 'bcc', C2_RTS),
-    (0x18550, 'bcc', C2_RTS),
-    (0x1855c, 'bcc', C2_RTS),
-    (0x18586, 'bcc', C2_RTS),
+# Arcade code copied at build time. BLOCKS are copied whole; GAPS are C2 code the
+# MD build dropped, spliced back in: tools/c2map.py --write plans each splice
+# (MD jmp out, C2 code, jmp back) and the relocations into c2data.py.
+BLOCKS = [
+    (0x18386, 0x186e0),   # RX parser loop, packet builder, ring helpers, attack accumulators
+    (0x1afd6, 0x1b04c),   # local status byte for the heartbeat
+    (0x0d42c, 0x0da74),   # in-match link tasks ($d42c control, $d504 panel), attack packets
+    (0x1911a, 0x19318),   # field summary producer, 3P/4P mini field drawing
+    (0x0e24a, 0x0e28a),   # panel label descriptors and one tile (pc-relative data)
 ]
+GAPS = [
+    (0x4db4, 0x4df0),     # match start: install the $d42c and $d504 tasks
+    (0x4f26, 0x4f2c), (0x5038, 0x503e), (0x5078, 0x507e),   # jsr $1911a: field summaries
+    (0x532e, 0x5374), (0x53fa, 0x5436),   # round setup message (slot 8)
+]
+# Reviewed, still to splice: $6338/$6358 handicap screen (guard
+# needed, MD's own $ff480e logic shares the path), $64ae settings task, $7f0e,
+# $7f82, $7fda (pad bits: C2 andi #3 = MD andi #$70), $801a ready object,
+# $c026, $c32a, $c63e, $db24, $dc82, $de7c-$df36, $e02c, $e100, $e186, $eb0a.
+# $627e is the arcade coin/attract screen: not needed.
+PAD_OK = set()   # C2 joypad reads checked by hand (arcade and MD pad bits differ)
+# Hand-picked targets the alignment cannot give
+TARGET_FIX = {
+    0x181ea: ENTRY['link_restart'],   # C2 restarts the mailbox handshake
+    0x18812: C2_RTS,                  # an rts after the C2 pump
+    0x1a788: 0,                       # link-down screen script; unreachable, see RELOC_FIX
+    0x0e0e: 0xed2,                    # DMA queue (matched by bytes)
+    0x1f374: 0x1b1b8,                 # sound call (81 of 82 call sites agree)
+    0xa46e: 0x8a54,                   # task install: same code, MD task flags $f780
+    0xa51c: 0x8b02,                   # task wait: same code, MD reads its own pad bits
+    0x1f3ac: 0x1b1e8,                 # sound call (10 of 10 call sites agree)
+    0xbd96: C2_RTS, 0x46a2: C2_RTS,   # bare rts stubs
+    0x16ce: 'free_play',              # credit check: the MD has no coins
+    0x1706: C2_RTS,                   # take a credit
+}
+RELOC_FIX = {0x183bc: ('bra', ENTRY['link_restart'])}   # beq $181ea: skip the link-down screen
+# code addresses stored as data: the $d42c task's state table ($ffa506), 16 entries
+LONGS = [(0xd4c4 + 4 * i, ('c2', 0xd95a) if i == 11 else 0xbb44) for i in range(16)]
+
+try:
+    from c2data import SPLICES, RELOCS
+except ImportError:          # first run of tools/c2map.py --write
+    SPLICES, RELOCS = [], []
+
+
+def layout():
+    """[(C2 lo, C2 hi, new address, MD return or None)] in ROM order."""
+    at, out = C2_BASE, []
+    for lo, hi in BLOCKS:
+        out.append((lo, hi, at, None)); at += hi - lo
+    for lo, hi, _, ret, _ in SPLICES:
+        out.append((lo, hi, at, ret)); at += hi - lo + 6   # + jmp back
+    return out
+
+
+def c2(addr):
+    """New address of a C2 address inside the copied code."""
+    for lo, hi, at, _ in layout():
+        if lo <= addr < hi:
+            return at + addr - lo
+    raise ValueError('C2 %x is not copied' % addr)
+
+
+C2_SYMS = {'c2_parser': 0x18386, 'c2_builder': 0x1853c, 'c2_match': 0xd42c,
+           'c2_panel': 0xd504, 'c2_summary': 0x1911a}
 
 # (MD address, original bytes, new bytes)
 def hooks():
@@ -50,7 +95,7 @@ def hooks():
         (0x750, bytes.fromhex('4eb90001b0fe'), jsr(ENTRY['vbl'])),
         (0x89b2, bytes.fromhex('41f900ffd000'), jsr(ENTRY['tasks_pre'])),
         (0x89ec, bytes.fromhex('203900ffa184'), jmp(ENTRY['tasks_post'])),
-    ]
+    ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
 
 def run_tool(tool, args, cwd):
@@ -74,7 +119,9 @@ def run_tool(tool, args, cwd):
 def assemble(src):
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(src, os.path.join(tmp, 'link.s'))
-        syms = ['--defsym', 'c2_parser=0x%x' % C2_BASE, '--defsym', 'c2_builder=0x%x' % C2_BUILDER]
+        syms = []
+        for name, addr in C2_SYMS.items():
+            syms += ['--defsym', '%s=0x%x' % (name, c2(addr))]
         run_tool('as', ['-m68000', '--register-prefix-optional', '-o', 'link.o'] + syms + ['link.s'], tmp)
         run_tool('ld', ['-e', '0x%x' % BASE, '-Ttext=0x%x' % BASE, '-o', 'link.elf', 'link.o'], tmp)
         run_tool('objcopy', ['-O', 'binary', 'link.elf', 'link.bin'], tmp)
@@ -94,27 +141,41 @@ def arcade_program(path):
     return prog
 
 
-def c2_blocks(prog):
+def c2_blocks(prog, syms):
+    """Copied C2 code with relocations applied, then the jmp veneers."""
     out = bytearray()
-    for lo, hi in (PARSER, STATUS):
+    for lo, hi, at, ret in layout():
         out += prog[lo:hi]
-    def at(c2):  # offset in out of a C2 address
-        for lo, hi in (PARSER, STATUS):
-            if lo <= c2 < hi:
-                return C2_ADDR[lo] - C2_BASE + c2 - lo
-        raise ValueError(hex(c2))
-    for c2, kind, target in RELOCS:
-        o = at(c2)
-        if kind == 'abs':
-            struct.pack_into('>I', out, o + 2, target)
+        if ret is not None:
+            out += b'\x4e\xf9' + struct.pack('>I', ret)
+    end = C2_BASE + len(out)
+    veneers = {}
+    def far(target):  # address of a 'jmp target' veneer
+        if target not in veneers:
+            veneers[target] = end + 6 * len(veneers)
+        return veneers[target]
+    for addr, kind, target in list(RELOCS) + [(a, 'long', t) for a, t in LONGS]:
+        o = c2(addr) - C2_BASE
+        if isinstance(target, tuple):
+            target = c2(target[1])
+        elif isinstance(target, str):
+            target = syms[target]
+        if kind in ('abs', 'long'):
+            struct.pack_into('>I', out, o + (2 if kind == 'abs' else 0), target)
             continue
-        op = out[o]
-        assert op & 0xf0 == 0x60 and out[o + 1] == 0, 'expected bcc.w at %x' % c2
+        if kind == 'pc16':
+            struct.pack_into('>h', out, o + 2, target - (C2_BASE + o + 2))
+            continue
+        want = 0x61 if kind == 'bsr' else None
+        assert out[o + 1] == 0 and (out[o] == want if want else out[o] & 0xf0 == 0x60 and out[o] != 0x61),             'expected a 16-bit %s at %x' % (kind, addr)
         if kind == 'bra':
             out[o] = 0x60
         disp = target - (C2_BASE + o + 2)
-        assert -0x8000 <= disp < 0x8000
+        if not -0x8000 <= disp < 0x8000:
+            disp = far(target) - (C2_BASE + o + 2)
         struct.pack_into('>h', out, o + 2, disp)
+    for target in veneers:
+        out += b'\x4e\xf9' + struct.pack('>I', target)
     return bytes(out)
 
 
@@ -126,7 +187,7 @@ def build(md, prog, src=os.path.join(HERE, 'src', 'link.s')):
     rom = bytearray(md)
     code, syms = assemble(src)
     assert len(code) <= C2_BASE - BASE, 'link code overlaps the arcade blocks'
-    blocks = c2_blocks(prog)
+    blocks = c2_blocks(prog, syms)
     end = C2_BASE + len(blocks)
     assert len(rom) >= end and all(b == 0xff for b in rom[BASE:end]), 'target area not free'
     rom[BASE:BASE + len(code)] = code

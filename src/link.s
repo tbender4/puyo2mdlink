@@ -86,6 +86,12 @@
 c2_rts:					| +24 C2 $18812, early exits of the parser
 	rts
 
+| C2 $16ce credit check for the copied arcade code: carry clear = a credit
+| is there (free play)
+free_play:
+	andi.b	#0xfe,ccr
+	rts
+
 boot_hook:
 	jsr	0x3c2			| game init (clears RAM)
 	bsr	link_init
