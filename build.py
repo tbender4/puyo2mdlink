@@ -15,7 +15,7 @@ PUYOPUY2E = os.path.join(HERE, '..', 'puyopuy2e')
 MD_ROM = os.path.join(PUYOPUY2E, 'Puyo Puyo 2 (Japan) (v1.1).md')
 ARCADE_ZIP = os.path.join(PUYOPUY2E, 'puyopuy2.zip')
 BASE = 0x120000            # link code; puyopuy2e uses 0x110000-0x118000
-C2_BASE = 0x122000         # copied arcade blocks
+C2_BASE = 0x124000         # copied arcade blocks
 ENTRY = {name: BASE + 4 * i for i, name in enumerate(
     ('boot', 'waitvbl', 'vbl', 'tasks_pre', 'tasks_post', 'link_restart'))}
 C2_RTS = BASE + 24         # 'rts' after the entry table
@@ -145,6 +145,8 @@ def hooks(syms):
         (0x16430, bytes.fromhex('00016a20'), struct.pack('>I', syms['rule_hook'])),  # script: rule select result
         (0x4ad2, bytes.fromhex('45fa011a6100011e'), jmp(syms['round_hook']) + bytes.fromhex('4e71')),
         (0x4ae4, bytes.fromhex('74040c39000500ff480e'), jmp(syms['handicap_hook']) + bytes.fromhex('4e714e71')),
+        (0xbe4, bytes.fromhex('0202000c6704020000cf'), jsr(syms['pad_probe']) + bytes.fromhex('4e714e71')),  # pad read: keep the TH-low bits
+        (0x16e4e, bytes.fromhex('13fc000400ff'), jmp(syms['link_count'])),  # 4P start: players from both consoles' pads
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
 
@@ -153,7 +155,8 @@ def hooks(syms):
 # white (15) outlined with 1, as the arcade's join sign; Spleen 6x12 (puyopuy2e font/, BSD
 # 2-clause), capitals on glyph rows 1-8. Tiles in the order of the sign's sprite list: two
 # 4x2 sprites then a 1x2, each column-major.
-SIGN_TEXT = ("^ 4P LINK", "4P WAITING", "4P READY!")
+# One state per text and player count 2-4 (both consoles' pads), in link_menu's order.
+SIGN_TEXT = ("^ %dP LINK", "%dP WAITING", "%dP READY!")
 # '^' in SIGN_TEXT: the mode menu's own right arrow (MD stream 0xfbf8f) turned
 # to point up, 12 x 8; 1 = outline, 2 = fill
 def _menu_arrow():
@@ -184,7 +187,7 @@ def sign_tiles():
     import font
     glyphs = font.load_bdf(os.path.join(PUYOPUY2E, 'font', 'spleen-6x12.bdf'))
     out = bytearray()
-    for text in SIGN_TEXT:
+    for text in (t % n for t in SIGN_TEXT for n in (2, 3, 4)):
         img = [[0] * 72 for _ in range(16)]
         x = (72 - sum(12 if ch == '^' else 6 for ch in text)) // 2
         y0 = 3                                    # capitals on rows 4-11

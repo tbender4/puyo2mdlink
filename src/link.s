@@ -340,7 +340,7 @@ link_up:
 	clr.b	RXSLOT9
 	clr.b	RXSLOT10
 	clr.b	RXSLOT14
-	clr.b	RXSLOT5
+	clr.w	RXSLOT5			| and the other console's pads, until its next message
 	clr.b	L_SENT			| the menu sends its ready state again
 	clr.b	L_STEP
 	clr.b	L_LEAVE
@@ -895,11 +895,13 @@ pause_gate:
 1:	rts
 
 | Mode menu, linked: on the 2P Carbuncle, Up/Down toggles LINK; a sign over it
-| (link_sign) shows (up arrow) 4P LINK, then 4P WAITING or 4P READY! as the
+| (link_sign) shows (up arrow) nP LINK, then nP WAITING or nP READY! as the
 | other console is ready (slot 5: $15 ready, $35 not). Only the power-on master
 | starts (A on either console; the slave asks with $55): it sends $25 and starts
 | when the slave accepts ($45, confirming itself) and not if it refuses ($65),
-| so starts never cross and neither console starts alone.
+| so starts never cross and neither console starts alone. n = pads on both
+| consoles: each menu message carries its console's pad mask as the argument,
+| and the $25 / $45 pair fixes the masks link_count turns into the players.
 | menu_input replaces the menu task's pad read (MD $1dab4, a0 = menu task,
 | cursor $26(a0)); vs_gate replaces the script's fade call after the menu.
 	.equ	RXSLOT5,  0xffa7aa
@@ -910,6 +912,10 @@ pause_gate:
 	.equ	L_SENT,   0xffa57f	| last ready state sent ($15 / $35)
 	.equ	L_SIGNTCB, 0xffa55c	| the sign's task (free in C2 and MD)
 	.equ	L_ELECT,  0xffa7c8	| power-on election role $81 / $82 ($ffa7c8-$ffa7d5 free in C2 and MD)
+	.equ	L_PROBE1, 0xffa7c9	| pad_probe: port 1 TH-low bits 2-3, 0 = a pad is plugged in
+	.equ	L_PROBE2, 0xffa7ca	| port 2
+	.equ	L_MINE,   0xffa7cb	| this console's pads: bit 0 port 1, bit 1 port 2
+	.equ	L_PEER,   0xffa7cc	| the other console's, from its $25 / $45
 	.equ	MD_YIELD, 0x8aec
 	.equ	VS_LOCAL, 0x163e0	| MD's own 2P VS script
 	.equ	VS_LINKED, 0x163a8	| MD's unused 4P start
@@ -942,9 +948,24 @@ link_menu:
 	clr.b	L_SENT
 	move.l	a1,d0
 1:	movea.l	d0,a1
-	moveq	#0,d3			| d3 = on 2P with the link up
+	tst.b	L_GO			| pads fixed once a start is under way
+	bne	16f
+	moveq	#3,d0
+	tst.b	L_PROBE1
+	beq	17f
+	bclr	#0,d0
+17:	tst.b	L_PROBE2
+	beq	18f
+	bclr	#1,d0
+18:	move.b	d0,L_MINE
+16:	btst	#2,REQFLAGS
+	bne	19f
+	move.b	L_MINE,MSG+1		| every menu message carries this console's pads
+19:	moveq	#0,d3			| d3 = on 2P with the link up and a pad here
 	tst.b	LINKFLAG
 	bpl	2f
+	tst.b	L_MINE
+	beq	2f
 	cmpi.b	#1,0x26(a0)
 	bne	2f
 	moveq	#1,d3
@@ -981,6 +1002,7 @@ link_menu:
 	bne	5f
 	cmpi.b	#0x45,d4		| waiting for the slave's answer
 	bne	12f
+	move.b	RXSLOT5+1,L_PEER
 	clr.b	RXSLOT5
 	move.b	#0x81,L_GO		| accepted: confirm here too
 	ori.b	#0x10,d1
@@ -1010,6 +1032,7 @@ link_menu:
 | power-on slave: asks the master, answers its start
 20:	cmpi.b	#0x25,d4
 	bne	22f
+	move.b	RXSLOT5+1,L_PEER
 	btst	#2,REQFLAGS
 	bne	7f
 	moveq	#0x65,d0		| not ready: refuse
@@ -1036,9 +1059,11 @@ link_menu:
 	move.b	#0x55,L_SENT
 7:	andi.b	#0x0f,d1		| no button reaches the menu until both agreed
 	andi.b	#0x0f,d2
-6:	moveq	#0,d0			| the sign: hidden off 2P or without the link
+6:	moveq	#0,d0			| the sign: hidden off 2P, without the link or a pad
 	tst.b	LINKFLAG
 	bpl	8f
+	tst.b	L_MINE
+	beq	8f
 	cmpi.b	#1,0x26(a0)
 	bne	8f
 	tst.b	L_WANT
@@ -1050,7 +1075,16 @@ link_menu:
 	tst.b	d4
 	beq	10f
 	moveq	#2,d0
-10:	addq.b	#1,d0
+10:	mulu	#3,d0			| state = text * 3 + players - 2
+	move.b	L_MINE,d4
+	bsr	pads_n
+	add.b	d4,d0
+	move.b	RXSLOT5+1,d4		| the other console's latest pads, at least one
+	bsr	pads_n
+	bne	23f
+	moveq	#1,d4
+23:	add.b	d4,d0
+	subq.b	#1,d0			| - 2, + 1 for L_SIGNST
 	cmp.b	L_SIGNST,d0
 	beq	11f
 	move.b	d0,L_SIGNST
@@ -1074,6 +1108,45 @@ sign_load:
 	dbra	d1,1b
 	move.w	(sp)+,sr
 	movem.l	(sp)+,d0-d1/a2
+	rts
+
+| d4 = pad mask -> d4 = pads (flags set)
+pads_n:
+	andi.w	#3,d4
+	move.b	pads_tab(pc,d4.w),d4
+	rts
+pads_tab:
+	.byte	0, 1, 1, 2
+
+| MD $be4, in the pad read (a2 = $fff070 port 1 / $fff076 port 2, d2 = the TH-low
+| read): keeps bits 2-3 for the menu, then the MD's own "not an MD pad: drop B and C"
+pad_probe:
+	andi.b	#0x0c,d2
+	cmpa.l	#0xfff070,a2
+	bne	1f
+	move.b	d2,L_PROBE1
+	bra	2f
+1:	move.b	d2,L_PROBE2
+2:	beq	3f
+	andi.b	#0xcf,d0
+3:	rts
+
+| MD $16e4e, the unused 4P start's "4 players, all present": the players are the
+| pads both consoles fixed at the start, mask local | remote << 2 like the arcade
+link_count:
+	movem.l	d0/d4,-(sp)
+	move.b	L_MINE,d4
+	bsr	pads_n
+	move.b	d4,d0
+	move.b	L_PEER,d4
+	bsr	pads_n
+	add.b	d4,d0
+	move.b	d0,0xffa13e
+	move.b	L_PEER,d0
+	lsl.b	#2,d0
+	or.b	L_MINE,d0
+	move.b	d0,0xffa13f
+	movem.l	(sp)+,d0/d4
 	rts
 
 sign_task:
