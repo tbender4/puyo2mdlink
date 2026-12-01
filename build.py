@@ -153,6 +153,7 @@ def hooks(syms):
         (0x653a, bytes.fromhex('7000103900ffa13002000003e708'), jsr(syms['carby_pos']) + bytes.fromhex('4e71') * 4),  # Carbuncle on the 4P bar
         (0x3308, bytes.fromhex('13f900ff481200ffa11c'), jsr(syms['match_type']) + bytes.fromhex('4e71') * 2),  # linked 4P: POINT
         (0x3a1e, bytes.fromhex('0c39000100ffa118'), jsr(syms['banner_gate']) + bytes.fromhex('4e71')),  # linked 4P: no SET MATCH banner
+        (0x2862, bytes.fromhex('24416100ec10'), jsr(syms['option_page'])),  # GAME OPTION page: credit icon
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
 
@@ -260,6 +261,37 @@ def lost_tiles(font):
     return b''.join(tile(img, tx, ty) for ty in range(4) for tx in range(18))
 
 
+# Credit on the MD GAME OPTION page, as puyopuy2e's menu credits: an 8x8 X icon (drawn from x 1,
+# outlined like the font) at tile $0f4 (blank on that page; byte $f4 in the text draws it), then
+# the handle, on row 26 from column 29 (puyopuy2e's third credit line).
+CREDIT_ICON = ('###..#', '.##.#.', '..##..', '..##..', '.#.##.', '#..###', '......')
+CREDIT_HANDLE = b'TBENDER95'
+CREDIT_ROW, CREDIT_COL = 26, 29
+OPTION_PAGES = 0x2882       # MD: longs, the GAME OPTION pages' text lists; entry 0 = the first page
+
+
+def credit_tile():
+    g = [[0] * 8 for _ in range(8)]
+    for y, line in enumerate(CREDIT_ICON):
+        for x, ch in enumerate(line):
+            if ch == '#':
+                g[y][x + 1] = 15
+    g = [[v or (1 if any(g[yy][xx] == 15 for yy in range(max(0, y - 1), min(8, y + 2))
+                         for xx in range(max(0, x - 1), min(8, x + 2))) else 0)
+          for x, v in enumerate(row)] for y, row in enumerate(g)]
+    return tile(g, 0, 0)
+
+
+def credit_list(md, at):
+    """the first options page's text list, copied for address at with the credit line added"""
+    src = struct.unpack_from('>I', md, OPTION_PAGES)[0]
+    lst = bytearray(md[src:md.index(0xff, src)]) + bytes([0xfe])
+    if (at + len(lst)) & 1:     # entries start on a word
+        lst.append(0)
+    lst += struct.pack('>H', 0x80 * CREDIT_ROW + 2 * CREDIT_COL) + b'^3' + bytes([0xf4]) + b'^3' + CREDIT_HANDLE + bytes([0xff])
+    return bytes(lst)
+
+
 def run_tool(tool, args, cwd):
     """Run an m68k binutils tool natively or through WSL."""
     native = shutil.which('m68k-linux-gnu-' + tool)
@@ -284,6 +316,7 @@ def assemble(src, md):
         shutil.copy(src, os.path.join(tmp, 'link.s'))
         open(os.path.join(tmp, 'sign.bin'), 'wb').write(sign_tiles(font))
         open(os.path.join(tmp, 'lost.bin'), 'wb').write(lost_tiles(font))
+        open(os.path.join(tmp, 'credit.bin'), 'wb').write(credit_tile())
         syms = []
         for name, addr in C2_SYMS.items():
             syms += ['--defsym', '%s=0x%x' % (name, c2(addr))]
@@ -363,6 +396,11 @@ def build(md, prog, src=os.path.join(HERE, 'src', 'link.s')):
     assert len(rom) >= end and all(b == 0xff for b in rom[BASE:end]), 'target area not free'
     rom[BASE:BASE + len(code)] = code
     rom[C2_BASE:end] = blocks
+    at = end + (end & 1)
+    credits = credit_list(md, at)
+    assert all(b == 0xff for b in rom[at:at + len(credits)]), 'no room for the options credit'
+    rom[at:at + len(credits)] = credits
+    struct.pack_into('>I', rom, OPTION_PAGES, at)
     for addr, old, new in hooks(syms):
         assert rom[addr:addr + len(old)] == old, 'unexpected bytes at %x' % addr
         rom[addr:addr + len(new)] = new

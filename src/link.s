@@ -691,6 +691,28 @@ banner_gate:
 	cmpi.b	#1,0xffa118
 1:	rts
 
+| MD $2862 (movea.l d1,a2; bsr $1476), GAME OPTION page text, d0 = page * 4:
+| the first page (its list now ends with the credit line, build.py) gets the
+| X icon at tile $0f4 first.
+option_page:
+	movea.l	d1,a2
+	tst.w	d0
+	bne	2f
+	movem.l	d0/a0,-(sp)
+	move.w	sr,-(sp)
+	ori.w	#0x700,sr
+	move.l	#0x40000000+((0x0f4*32&0x3fff)<<16)+(0x0f4*32>>14),0xc00004	| VRAM write
+	lea	credit_tile,a0
+	moveq	#8-1,d0
+1:	move.l	(a0)+,0xc00000
+	dbra	d0,1b
+	move.w	(sp)+,sr
+	movem.l	(sp)+,d0/a0
+2:	jmp	0x1476			| the MD's text routine; returns to $2868
+
+credit_tile:
+	.incbin	"credit.bin"
+
 | MD $3308, in the round counter setup ($32ec): the match type for $ffa11c.
 | Linked 4P is always POINT, as the arcade's (C2 $4a5e): the ranking screen
 | after each round, and 2P BATTLE COUNT rounds whose points decide the match.
