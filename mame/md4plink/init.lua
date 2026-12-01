@@ -160,7 +160,8 @@ local function do_frame()
 	local ok = link:handshake()
 	local st = space:read_u8(L_STATE)
 	if v.state == 'link' then
-		if st ~= ST_LINK or not link:valid() then
+		-- ST_MACK: our ack is out but the console has not had its VBlank yet
+		if (st ~= ST_LINK and st ~= ST_MACK) or not link:valid() then
 			log(string.format('link down (console state %d, journal %s)', st, tostring(link:valid())))
 			link:reset()
 			peer_reset('absent')
@@ -214,7 +215,11 @@ local function do_prestart()
 		local err
 		link, err = transport_factory.new(dir .. '/' .. side .. '_to_' .. peer .. '.bin',
 			dir .. '/' .. peer .. '_to_' .. side .. '.bin', log)
-		if not link then log('[transport-error] ' .. tostring(err)); return end
+		if not link then
+			-- journals are never reused: each pair of instances needs a fresh folder
+			log('[transport-error] ' .. tostring(err) .. ' (set MD4PLINK_DIR to a new folder, or use link2.ps1)')
+			return
+		end
 	end
 	log('=== start side ' .. side .. ' (' .. emu.romname() .. ') ===')
 	link:reset()                           -- also runs on F3 resets

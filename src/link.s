@@ -8,7 +8,11 @@
 | Wire protocol (all lines idle high, no peer reads TH=TR=1):
 |  election, paced by VBlank: TH low = present. The first console to go
 |   present becomes master; the second holds TH low for 3 frames, then raises
-|   it as its ack. No ack within 60 frames (both masters) = random backoff.
+|   it as its ack. No ack within 60 frames (both masters): both hold TH low
+|   8 more frames, so neither reads the other's release as an ack, then back
+|   off at random. Every other way into the election (boot, any drop) first
+|   keeps TH high longer than the stall limit, so a still-linked peer always
+|   times out and both start the election clean.
 |  transport, polled: owner drives D and sends [credit][n][n bytes], each byte
 |   high nibble first; a nibble is put on D, then TH toggles; the receiver
 |   reads D and toggles its TH as ack. After the last byte the owner releases
@@ -53,6 +57,7 @@
 	.equ	L_WAIT,   0xffa56c	| sender waiting for ack
 	.equ	L_DROP,   0xffa56d	| link dropped, task runner restarts the tasks
 	.equ	L_STALL,  0xffa56e	| word, frames without progress
+	.equ	L_SPIN,   0xffa570	| byte, idle-loop counter, backoff entropy
 
 	.equ	ST_PRESENT, 1
 	.equ	ST_MWAIT,   2
@@ -61,8 +66,10 @@
 	.equ	ST_LINK,    5
 	.equ	ST_BACKOFF, 6
 	.equ	ST_KILL,    7		| stalled or out of step: drop once the poll is out
+	.equ	ST_COLLIDE, 8		| both claimed master: hold TH low, then back off
 
 	.equ	STALL_MAX, 240		| 4 s without a nibble = link down
+	.equ	QUIET,     STALL_MAX+30	| TH high this long before any re-election
 
 | MD game routines (scheduler matches C2 $a414-$a548)
 	.equ	MD_INSTALL, 0x8a54	| C2 $a46e: a1 = TCB, a2 = routine
@@ -90,6 +97,7 @@ waitvbl_hook:
 	move.l	d7,-(sp)
 1:	moveq	#64,d7
 	bsr	link_poll
+	addq.b	#1,L_SPIN
 	tst.w	0xffa060
 	beq	1b
 	clr.w	0xffa060
@@ -149,7 +157,7 @@ link_init:
 	ori.w	#0x700,sr
 	clr.b	L_LOCK
 	clr.b	L_DROP
-	moveq	#1,d0
+	move.w	#QUIET,d0		| a peer still linked to our old self must time out
 	bsr	wire_idle
 	move.w	(sp)+,sr
 	bra	tasks_reset
@@ -175,7 +183,7 @@ link_vbl:
 vbl_tab:
 	.word	vbl_ret-vbl_tab, vbl_present-vbl_tab, vbl_mwait-vbl_tab
 	.word	vbl_mack-vbl_tab, vbl_slave-vbl_tab, vbl_link-vbl_tab
-	.word	vbl_backoff-vbl_tab, vbl_kill-vbl_tab
+	.word	vbl_backoff-vbl_tab, vbl_kill-vbl_tab, vbl_collide-vbl_tab
 
 | returns d1 = TR level 0/1
 read_tr:
@@ -217,7 +225,19 @@ vbl_mack:
 1:	addq.w	#1,L_TIMER
 	cmpi.w	#60,L_TIMER
 	bcs	vbl_ret
-	bra	backoff			| both claimed master
+	move.w	#8,L_TIMER		| both claimed master
+	move.b	#ST_COLLIDE,L_STATE
+	rts
+
+vbl_collide:
+	subq.w	#1,L_TIMER
+	bne	vbl_ret
+	moveq	#31,d0			| both are past their timeout now
+	and.b	MD_VDPCNT+1,d0
+	add.b	L_SPIN,d0
+	andi.w	#31,d0
+	addq.w	#8,d0
+	bra	wire_idle
 
 vbl_slave:
 	subq.w	#1,L_TIMER
@@ -263,10 +283,7 @@ wire_idle:
 
 wire_drop:
 	clr.w	LINKFLAG
-backoff:
-	moveq	#31,d0
-	and.b	MD_VDPCNT+1,d0
-	add.w	#10,d0
+	move.w	#QUIET,d0
 	bra	wire_idle
 
 th_low:

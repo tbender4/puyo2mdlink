@@ -5,6 +5,7 @@ param(
     [string]$Mame = "mame.exe"
 )
 $romPath = (Resolve-Path -LiteralPath $Rom -ErrorAction Stop).ProviderPath
+if (-not (Test-Path -LiteralPath $Mame -PathType Leaf)) { throw "MAME not found: $Mame (pass -Mame)" }
 $mameDir = Split-Path $Mame
 $session = Join-Path $env:TEMP ("md4plink-" + (Get-Date -Format yyyyMMdd-HHmmss))
 New-Item -ItemType Directory $session | Out-Null

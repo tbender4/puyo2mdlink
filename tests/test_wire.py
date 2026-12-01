@@ -152,9 +152,36 @@ def frames(a, b, n, traffic=True, rng=random):
                 c.consume()
 
 
-def wait_link(a, b, limit=600):
+def vblank_lockstep(a, b):
+    """Both VBlank handlers at once, one instruction each in turn."""
+    ctx = []
+    for c in (a, b):
+        uc = c.uc
+        ctx.append(uc.context_save())
+        uc.reg_write(UC_M68K_REG_SR, 0x2700)
+        uc.reg_write(UC_M68K_REG_A7, 0xffd800 - 4)
+        uc.mem_write(0xffd800 - 4, struct.pack('>I', STOP))
+        uc.reg_write(UC_M68K_REG_PC, c.s['link_vbl'])
+    while any(c.uc.reg_read(UC_M68K_REG_PC) != STOP for c in (a, b)):
+        for c in (a, b):
+            if c.uc.reg_read(UC_M68K_REG_PC) != STOP:
+                c.uc.emu_start(c.uc.reg_read(UC_M68K_REG_PC), STOP, count=1)
+    for c, saved in zip((a, b), ctx):
+        c.uc.context_restore(saved)
+
+
+def wait_link(a, b, limit=1200):
+    """Run frames until both are linked; a master never links without a slave."""
+    prev = {a: a.u8(0xffa560), b: b.u8(0xffa560)}
     for i in range(limit):
         frames(a, b, 1, traffic=False)
+        for x, y in ((a, b), (b, a)):
+            # on entering the link, a master's peer must be a slave (acking) or
+            # linked; a slave may be a frame ahead of its master
+            ok = (4, 5, 7) if x.flag == 0x81 else (3, 4, 5, 7)
+            st = x.u8(0xffa560)
+            assert st != 5 or prev[x] == 5 or y.u8(0xffa560) in ok,                 '%s linked with no peer (states %d %d)' % (x.name, st, y.u8(0xffa560))
+        prev = {a: a.u8(0xffa560), b: b.u8(0xffa560)}
         if a.flag & 0x80 and b.flag & 0x80 and a.u8(0xffa560) == 5 == b.u8(0xffa560):
             return i
     raise AssertionError('no link: a=%02x b=%02x states %d %d' % (
@@ -239,8 +266,7 @@ def main():
         frames(a, b, 5, traffic=False)
         assert b.drops > drops, 'oversized count accepted'
     bad_count(lambda: b.w16(0xffa52c, 250))       # B offered room for 32, now has 5
-    a.reset()                                     # only B dropped; A may never stall out
-    wait_link(a, b)
+    wait_link(a, b)                               # only B dropped: A must stall out, both relink
     bad_count(lambda: (a.w8(0xffa569, 0x21), a.w8(0xffa568, 0x21)))  # low nibble 1: 33
     print('oversized count drops the link')
 
@@ -253,6 +279,19 @@ def main():
         wait_link(a, b, 1200)
         assert {a.flag, b.flag} == {0x81, 0x82}
     print('simultaneous start resolves')
+
+    # both read TR before either drives TH low: two masters, still one link
+    for seed in range(3):
+        random.seed(200 + seed)
+        a.reset(); b.reset()
+        while a.u8(0xffa560) != 1:
+            for c in (a, b):
+                c.vblank()
+        vblank_lockstep(a, b)
+        assert a.u8(0xffa560) == b.u8(0xffa560) == 2, 'no collision staged'
+        wait_link(a, b)
+        assert {a.flag, b.flag} == {0x81, 0x82}
+    print('master collision resolves')
     print('ok')
 
 
