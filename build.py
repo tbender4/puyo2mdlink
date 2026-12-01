@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MD_ROM = os.path.join(HERE, '..', 'puyopuy2e', 'Puyo Puyo 2 (Japan) (v1.1).md')
 ARCADE_ZIP = os.path.join(HERE, '..', 'puyopuy2e', 'puyopuy2.zip')
 BASE = 0x120000            # link code; puyopuy2e uses 0x110000-0x118000
-C2_BASE = 0x121000         # copied arcade blocks
+C2_BASE = 0x122000         # copied arcade blocks
 ENTRY = {name: BASE + 4 * i for i, name in enumerate(
     ('boot', 'waitvbl', 'vbl', 'tasks_pre', 'tasks_post', 'link_restart'))}
 C2_RTS = BASE + 24         # 'rts' after the entry table
@@ -125,6 +125,8 @@ def hooks(syms):
         (0x89ec, bytes.fromhex('203900ffa184'), jmp(ENTRY['tasks_post'])),
         (0x161b6, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # 2P VS menu entry
         (0x1cbe0, bytes.fromhex('00008978'), struct.pack('>I', syms['vs_gate'])),  # mode menu: call vs_gate, not the fade
+        (0x1dab4, bytes.fromhex('123900fff071'), jmp(syms['menu_input'])),  # mode menu pad read: LINK toggle
+        (0x2c71a, bytes.fromhex('0002c776'), struct.pack('>I', syms['link_sign'])),  # sprite group $78 entry 0
         (0x24fc6, bytes.fromhex('123900fff071'), jmp(syms['rule_input'])),  # rule select input
         (0xba94, bytes.fromhex('103900fff071'), jmp(syms['match_end_input'])),  # match end countdown
         (0x500, bytes.fromhex('4a3900ffa026'), jsr(syms['pause_gate'])),  # no pause in linked 4P
@@ -132,6 +134,75 @@ def hooks(syms):
         (0x4ad2, bytes.fromhex('45fa011a6100011e'), jmp(syms['round_hook']) + bytes.fromhex('4e71')),
         (0x4ae4, bytes.fromhex('74040c39000500ff480e'), jmp(syms['handicap_hook']) + bytes.fromhex('4e714e71')),
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
+
+
+# Sign over the 2P Carbuncle on the mode menu (link_sign in link.s): one line of 72 x 16
+# pixels per state (the gap between the menu title and the Carbuncles' ears is 27 pixels),
+# white (15) outlined with 1, as the arcade's join sign; Spleen 6x12 (puyopuy2e font/, BSD
+# 2-clause), capitals on glyph rows 1-8. Tiles in the order of the sign's sprite list: two
+# 4x2 sprites then a 1x2, each column-major.
+SIGN_TEXT = ("^ 4P LINK", "4P WAITING", "4P READY!")
+# '^' in SIGN_TEXT: the mode menu's own right arrow (MD stream 0xfbf8f) turned
+# to point up, 12 x 8; 1 = outline, 2 = fill
+def _menu_arrow():
+    """the mode menu's arrow (MD LZ stream 0xfbf8f, tiles 0-1 rows 2-13, pointing left)
+    turned to point up, 12 x 8; '1' outline, '2' fill"""
+    p = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'puyopuy2e',
+                          'Puyo Puyo 2 (Japan) (v1.1).md'), 'rb').read()
+    ring, pos, out, a = bytearray(256), 0, bytearray(), 0xfbf8f
+    while p[a]:
+        n = p[a]; a += 1
+        if n < 0x80:
+            for c in p[a:a + n]:
+                out.append(c); ring[pos] = c; pos = (pos + 1) & 255
+            a += n
+        else:
+            src = (pos - p[a] - 1) & 255; a += 1
+            for _ in range((n & 0x7f) + 3):
+                c = ring[src]; out.append(c); ring[pos] = c; pos = (pos + 1) & 255; src = (src + 1) & 255
+    rows = [[out[y * 4 + x // 2] >> (4 if x % 2 == 0 else 0) & 15 for x in range(8)] for y in range(2, 14)]
+    return tuple(''.join('.12'[min(rows[x][y], 2)] for x in range(12)) for y in range(8))
+
+
+UP_ARROW = _menu_arrow()
+PUYOPUY2E = os.path.join(HERE, '..', 'puyopuy2e')
+
+
+def sign_tiles():
+    sys.path.insert(0, os.path.join(PUYOPUY2E, 'tools'))
+    import font
+    glyphs = font.load_bdf(os.path.join(PUYOPUY2E, 'font', 'spleen-6x12.bdf'))
+    out = bytearray()
+    for text in SIGN_TEXT:
+        img = [[0] * 72 for _ in range(16)]
+        x = (72 - sum(12 if ch == '^' else 6 for ch in text)) // 2
+        y0 = 3                                    # capitals on rows 4-11
+        for ch in text:
+            if ch == '^':
+                for y, row in enumerate(UP_ARROW):
+                    for dx, v in enumerate(row):
+                        if v != '.':
+                            img[y0 + 1 + y][x + dx] = 15 if v == '2' else 1   # level with the capitals
+                x += 12
+                continue
+            for y, row in enumerate(glyphs[ord(ch)]):
+                for dx in range(6):
+                    if row >> (7 - dx) & 1:
+                        img[y0 + y][x + dx] = 15
+            x += 6
+        lit = [[v == 15 for v in row] for row in img]
+        for y in range(16):
+            for x in range(72):
+                if not lit[y][x] and any(lit[yy][xx] for yy in range(max(0, y - 1), min(16, y + 2))
+                                         for xx in range(max(0, x - 1), min(72, x + 2))):
+                    img[y][x] = 1
+        for sx, w in ((0, 4), (4, 4), (8, 1)):
+            for tx in range(sx, sx + w):
+                for ty in range(2):
+                    for y in range(8):
+                        r = img[ty * 8 + y][tx * 8:tx * 8 + 8]
+                        out += bytes(r[i] << 4 | r[i + 1] for i in range(0, 8, 2))
+    return bytes(out)
 
 
 def run_tool(tool, args, cwd):
@@ -155,6 +226,7 @@ def run_tool(tool, args, cwd):
 def assemble(src):
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(src, os.path.join(tmp, 'link.s'))
+        open(os.path.join(tmp, 'sign.bin'), 'wb').write(sign_tiles())
         syms = []
         for name, addr in C2_SYMS.items():
             syms += ['--defsym', '%s=0x%x' % (name, c2(addr))]

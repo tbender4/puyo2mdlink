@@ -145,7 +145,7 @@ tasks_post:
 	bsr	opts_restore
 3:	cmpi.b	#4,0xffa142
 	beq	2f
-	tst.b	L_VSW			| vs_wait talks before 4P starts
+	tst.l	L_SIGNTCB		| the mode menu talks before 4P starts
 	bne	2f
 	andi.b	#0xc3,REQFLAGS
 2:	lea	TCB_TX,a0
@@ -340,7 +340,7 @@ link_up:
 	clr.b	RXSLOT10
 	clr.b	RXSLOT14
 	clr.b	RXSLOT5
-	clr.b	L_VSW
+	clr.b	L_SENT			| the menu sends its ready state again
 	clr.b	L_STEP
 	clr.b	L_LEAVE
 	clr.b	L_PADS
@@ -892,76 +892,155 @@ pause_gate:
 	tst.b	0xffa026
 1:	rts
 
-| 2P VS picked on the mode menu with the link up (vs_gate, in place of the fade):
-| wait for the other console to pick it too.
-| The first one in announces itself (slot 5 $15) and becomes master when the
-| other answers ($25); the second sees $15, answers and becomes slave; picked
-| at the same moment, the power-on election decides. B leaves ($35) for a
-| local 2P VS. Runs as a script call, re-run every frame while waiting.
+| Mode menu, linked: on the 2P Carbuncle, Up/Down toggles LINK; a sign over it
+| (link_sign) shows (up arrow) 4P LINK, then 4P WAITING or 4P READY! as the
+| other console is ready (on 2P with LINK: slot 5 $15, else $35). A starts
+| a linked game only when both are ready: that console sends $25 and becomes
+| master, the other confirms as if A had been pressed and becomes slave.
+| menu_input replaces the menu task's pad read (MD $1dab4, a0 = menu task,
+| cursor $26(a0)); vs_gate replaces the script's fade call after the menu.
 	.equ	RXSLOT5,  0xffa7aa
-	.equ	L_VSW,    0xffa57a	| 0 idle, 1 waiting (sent $15), $ff leaving
 	.equ	L_VSMODE, 0xffa57b	| vs_gate's decision: nonzero = linked
+	.equ	L_WANT,   0xffa57c	| LINK toggled on
+	.equ	L_SIGNST, 0xffa57d	| sign state loaded in VRAM, +1 (0 none)
+	.equ	L_GO,     0xffa57e	| $81 / $82 once a linked start is agreed
+	.equ	L_SENT,   0xffa57f	| last ready state sent ($15 / $35)
+	.equ	L_SIGNTCB, 0xffa55c	| the sign's task (free in C2 and MD)
+	.equ	MD_YIELD, 0x8aec
 	.equ	VS_LOCAL, 0x163e0	| MD's own 2P VS script
 	.equ	VS_LINKED, 0x163a8	| MD's unused 4P start
+	.equ	SIGN_TILE, 0x590	| 18 tiles below the hscroll table ($b800), unused on the menu
+	.equ	SIGN_VRAM, SIGN_TILE*32
+	.equ	SIGN_X,   0x80+160-36	| sprite coordinates (+$80), centred over the 2P Carbuncle
+	.equ	SIGN_Y,   0x80+45	| capitals on y 49-56: title ends at 38, ears start at 66
+menu_input:
+	move.b	PADS1,d1
+	move.b	PADS2,d2
+	bsr	link_menu
+	jmp	0x1dac0			| the MD menu goes on with d1 / d2
+
+link_menu:
+	move.l	L_SIGNTCB,d0
+	bne	1f
+	lea	sign_task,a1		| first frame of this menu: the sign
+	jsr	MD_ALLOC
+	bcs	9f
+	move.l	a1,L_SIGNTCB
+	move.w	#0x7800,8(a1)		| sprite group $78, list 0 (link_sign)
+	move.w	#SIGN_X,0x0a(a1)
+	move.w	#SIGN_Y,0x0e(a1)
+	clr.b	6(a1)
+	clr.b	L_WANT
+	clr.b	L_GO
+	clr.b	L_SIGNST
+	clr.b	L_SENT
+	move.l	a1,d0
+1:	movea.l	d0,a1
+	moveq	#0,d3			| d3 = on 2P with the link up
+	tst.b	LINKFLAG
+	bpl	2f
+	cmpi.b	#1,0x26(a0)
+	bne	2f
+	moveq	#1,d3
+	move.b	d1,d0
+	or.b	d2,d0
+	andi.b	#3,d0			| Up / Down
+	beq	2f
+	bchg	#0,L_WANT
+	movem.l	d1-d3/a0-a1,-(sp)
+	moveq	#0x51,d0
+	jsr	0x1b1b8
+	movem.l	(sp)+,d1-d3/a0-a1
+2:	and.b	L_WANT,d3		| d3 = ready
+	moveq	#0x35,d0		| tell the other console
+	tst.b	d3
+	beq	3f
+	moveq	#0x15,d0
+3:	cmp.b	L_SENT,d0
+	beq	4f
+	btst	#2,REQFLAGS
+	bne	4f
+	move.b	d0,MSG
+	bset	#2,REQFLAGS
+	move.b	d0,L_SENT
+4:	tst.b	d3
+	beq	6f
+	cmpi.b	#0x25,RXSLOT5		| the other console started: confirm here
+	bne	5f
+	clr.b	RXSLOT5
+	move.b	#0x82,L_GO
+	ori.b	#0x10,d1
+	bra	6f
+5:	move.b	d1,d0
+	or.b	d2,d0
+	andi.b	#0xf0,d0		| A, B, C, Start
+	beq	6f
+	cmpi.b	#0x15,RXSLOT5
+	bne	7f			| not both ready: no start yet
+	btst	#2,REQFLAGS
+	bne	7f
+	move.b	#0x25,MSG
+	bset	#2,REQFLAGS
+	move.b	#0x81,L_GO
+	bra	6f
+7:	andi.b	#0x0f,d1
+	andi.b	#0x0f,d2
+6:	moveq	#0,d0			| the sign: hidden off 2P or without the link
+	tst.b	LINKFLAG
+	bpl	8f
+	cmpi.b	#1,0x26(a0)
+	bne	8f
+	tst.b	L_WANT
+	beq	10f
+	moveq	#1,d0
+	cmpi.b	#0x15,RXSLOT5
+	bne	10f
+	moveq	#2,d0
+10:	addq.b	#1,d0
+	cmp.b	L_SIGNST,d0
+	beq	11f
+	move.b	d0,L_SIGNST
+	bsr	sign_load
+11:	move.b	#0x80,6(a1)
+	rts
+8:	clr.b	6(a1)
+9:	rts
+
+| d0 = state + 1: its 18 tiles to VRAM at SIGN_TILE
+sign_load:
+	movem.l	d0-d1/a2,-(sp)
+	lea	sign_tiles-18*32,a2
+	mulu	#18*32,d0
+	adda.l	d0,a2
+	move.w	sr,-(sp)
+	ori.w	#0x700,sr
+	move.l	#0x40000000+((SIGN_VRAM&0x3fff)<<16)+(SIGN_VRAM>>14),0xc00004	| VRAM write
+	move.w	#18*8-1,d1
+1:	move.l	(a2)+,0xc00000
+	dbra	d1,1b
+	move.w	(sp)+,sr
+	movem.l	(sp)+,d0-d1/a2
+	rts
+
+sign_task:
+	jsr	MD_YIELD		| nothing to do: drawn by the MD's object pass
+	bra	sign_task
+
+| the menu's fade call (MD $1cbde): use what the menu decided
 vs_gate:
+	clr.l	L_SIGNTCB		| the fade ends the sign's task
 	clr.b	L_VSMODE
-	cmpi.b	#1,0xffa05a		| 2P VS picked on the mode menu
+	cmpi.b	#1,0xffa05a
 	bne	9f
 	tst.b	LINKFLAG
 	bpl	9f
-	moveq	#0,d0
-	move.b	PADS1,d0
-	or.b	PADS2,d0
-	tst.b	L_VSW
-	bmi	5f			| leaving: $35 still to send
-	bne	2f
-| first frame
-	cmpi.b	#0x15,RXSLOT5
-	beq	join_slave		| the other console is already waiting
-	btst	#2,REQFLAGS
-	bne	vs_again
-	move.b	#0x15,MSG
-	bset	#2,REQFLAGS
-	move.b	#1,L_VSW
-	movem.l	d0-d7/a0-a6,-(sp)
-	lea	wait_text,a2
-	move.w	#0xc000,d2
-	jsr	0x1476
-	movem.l	(sp)+,d0-d7/a0-a6
-	bra	vs_again
-| waiting
-2:	cmpi.b	#0x25,RXSLOT5
-	beq	3f
-	cmpi.b	#0x15,RXSLOT5		| both picked at once
-	bne	4f
-	cmpi.b	#0x82,LINKFLAG		| election slave joins, master keeps waiting
-	beq	join_slave
-4:	btst	#4,d0			| B: play locally
-	beq	vs_again
-	st	L_VSW
-5:	btst	#2,REQFLAGS
-	bne	vs_again
-	move.b	#0x35,MSG
-	bset	#2,REQFLAGS
-	clr.b	L_VSW
-9:	jmp	0x8978			| local 2P VS: the menu fades as before
-3:	move.b	#0x81,LINKFLAG		| the other one joined: master
-	bra	go_linked
-join_slave:
-	btst	#2,REQFLAGS
-	bne	vs_again
-	move.b	#0x25,MSG
-	bset	#2,REQFLAGS
-	move.b	#0x82,LINKFLAG
-go_linked:
-	clr.b	L_VSW
-	clr.b	RXSLOT5
+	move.b	L_GO,d0
+	beq	9f
+	move.b	d0,LINKFLAG
 	st	L_VSMODE
+	clr.b	RXSLOT5
+9:	clr.b	L_GO
 	jmp	0x8978
-vs_again:
-	subq.l	#6,SCRIPT_PC		| run this call op again next frame
-	st	SCRIPT_STOP
-	rts
 
 vs_pick:
 	move.l	#VS_LOCAL,SCRIPT_PC
@@ -973,10 +1052,14 @@ vs_pick:
 1:	clr.b	L_VSMODE
 	rts
 
-wait_text:
-	.byte	11, 9
-	.ascii	"WAITING FOR 3P 4P"
-	.byte	0xfe, 12, 9		| $fe at an odd offset: no padding before the position
-	.ascii	"B BUTTON: 2P ONLY"
-	.byte	0xff
+
+| sprite list for group $78 entry 0 (the arcade's 1P join sign, unused on MD):
+| count, then y, size, attribute (palette 2, tile), x: 4x2, 4x2, 1x2 = 72 x 16
 	.even
+link_sign:
+	.word	3
+	.word	0, 0x0d00, 0x4000+SIGN_TILE, 0
+	.word	0, 0x0d00, 0x4000+SIGN_TILE+8, 32
+	.word	0, 0x0100, 0x4000+SIGN_TILE+16, 64
+sign_tiles:
+	.incbin	"sign.bin"
