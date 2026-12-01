@@ -41,7 +41,7 @@ GAPS = [
     (0xc32a, 0xc352),     # player task start: summary dirty bits
     (0xc63e, 0xc654),     # wait for the peer's slot c before continuing
     (0xdb24, 0xdb98), (0xdc82, 0xdd28),   # round result (slot d)
-    (0xde7c, 0xdf36), (0xe044, 0xe0e0), (0xe100, 0xe110), (0xe186, 0xe196),  # match end (slot c; $e02c-$e044 is coin code)
+    (0xde7c, 0xdf36), (0xe186, 0xe196),   # round end sync (slot c); the arcade's coin continue ($e02c-$e110) is replaced by match_end_input
     (0xeb0a, 0xeb1c),
 ]
 # Byte patches on copied C2 code: (C2 address, new bytes or ('jsr', symbol, bytes replaced)).
@@ -51,6 +51,9 @@ PATCHES = [
     # packet builder: queues up to 40 bytes below 228 pending, which can pass the
     # 255-byte ring; below 215 it cannot (214 + 40 = 254)
     (0x18580, bytes.fromhex('00d7')),
+    # round end: the master's $4c carries its "match over" bit, the slave adopts it
+    (0xde90, ('jsr', 'send_4c_master', 8)),
+    (0xdebe, ('jsr', 'send_4c_slave', 8)),
     # settings task: clr.b $ffa055 would release the MD script's wait for the round;
     # clear a spare driver byte instead (the MD script never waits for this task)
     (0x6548, bytes.fromhex('00ffa571')),
@@ -122,6 +125,7 @@ def hooks(syms):
         (0x89ec, bytes.fromhex('203900ffa184'), jmp(ENTRY['tasks_post'])),
         (0x161b6, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # 2P VS menu entry
         (0x24fc6, bytes.fromhex('123900fff071'), jmp(syms['rule_input'])),  # rule select input
+        (0xba94, bytes.fromhex('103900fff071'), jmp(syms['match_end_input'])),  # match end countdown
         (0x16430, bytes.fromhex('00016a20'), struct.pack('>I', syms['rule_hook'])),  # script: rule select result
         (0x4ad2, bytes.fromhex('45fa011a6100011e'), jmp(syms['round_hook']) + bytes.fromhex('4e71')),
         (0x4ae4, bytes.fromhex('74040c39000500ff480e'), jmp(syms['handicap_hook']) + bytes.fromhex('4e714e71')),
@@ -180,6 +184,8 @@ def c2_blocks(prog, syms):
             out += b'\x4e\xf9' + struct.pack('>I', ret)
     for addr, new in PATCHES:
         o = c2(addr) - C2_BASE
+        if isinstance(new, tuple):   # ('jsr', symbol, bytes replaced), padded with nops
+            new = bytes.fromhex('4eb9') + struct.pack('>I', syms[new[1]]) + bytes.fromhex('4e71') * ((new[2] - 6) // 2)
         out[o:o + len(new)] = new
     end = C2_BASE + len(out)
     veneers = {}

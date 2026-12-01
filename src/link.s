@@ -135,7 +135,13 @@ tasks_post:
 | The arcade code queues some game messages (e.g. the ready screen's $78)
 | in every mode; only linked 4P may send them. Packet bits 2-5 are those
 | messages; the heartbeat and status bits stay.
-1:	cmpi.b	#4,0xffa142
+1:	tst.b	L_LEAVE		| match_end_input's last message is out: leave 4P
+	beq	3f
+	btst	#2,REQFLAGS
+	bne	3f
+	clr.b	L_LEAVE
+	move.w	#0x0202,0xffa142
+3:	cmpi.b	#4,0xffa142
 	beq	2f
 	andi.b	#0xc3,REQFLAGS
 2:	lea	TCB_TX,a0
@@ -324,6 +330,8 @@ link_up:
 	clr.b	RXSLOT7			| rule messages: may arrive before the slave asks
 	clr.b	RXSLOT4
 	clr.b	RXSLOT9
+	clr.b	RXSLOT10
+	clr.b	L_LEAVE
 	clr.b	L_PADS
 	clr.b	L_CURSOR
 	clr.b	L_NIB
@@ -691,3 +699,89 @@ cursor_send:
 	clr.b	L_CURSOR
 	bset	#2,REQFLAGS
 1:	rts
+
+| MD match end countdown (MD $ba94, per frame, a0 = task, timer $28(a0)):
+| in linked 4P the master decides for both consoles, like rule select. Any
+| button on either console = rematch (MD's own path at $bacc: level select,
+| same rule); the master's timer running out = game over for both ($baf8),
+| leaving linked play. Decision on slot 10: $1a rematch, $2a game over. The
+| slave forwards its presses on slot 4 and holds its timer until then.
+	.equ	RXSLOT10, 0xffa7b4
+	.equ	L_LEAVE,  0xffa574	| leave linked 4P once the mailbox is empty
+match_end_input:
+	move.b	PADS1,d0
+	cmpi.b	#4,0xffa142
+	bne	9f
+	tst.b	LINKFLAG
+	bpl	9f
+	or.b	PADS2,d0
+	andi.b	#0x70,d0		| buttons
+	cmpi.b	#0x82,LINKFLAG
+	beq	5f
+| master
+	moveq	#0x0f,d1
+	and.b	RXSLOT4,d1
+	cmpi.b	#4,d1
+	bne	1f
+	or.b	RXSLOT4+1,d0		| the slave's presses
+	andi.b	#0x70,d0
+	clr.b	RXSLOT4
+1:	tst.b	d0
+	bne	2f
+	cmpi.w	#1,0x28(a0)
+	bhi	4f
+	moveq	#0x2a,d1		| timer out: game over for both
+	bra	3f
+2:	moveq	#0x1a,d1		| rematch
+3:	btst	#2,REQFLAGS
+	bne	8f			| mailbox busy: decide next frame
+	move.b	d1,MSG
+	bset	#2,REQFLAGS
+	bra	6f
+4:	subq.w	#1,0x28(a0)
+8:	rts
+| slave
+5:	tst.b	d0
+	beq	7f
+	btst	#2,REQFLAGS
+	bne	7f
+	move.b	#0x04,MSG
+	move.b	d0,MSG+1
+	bset	#2,REQFLAGS
+7:	cmpi.w	#1,0x28(a0)		| hold at 1: the master's timer decides
+	bls	1f
+	subq.w	#1,0x28(a0)
+1:	moveq	#0x0f,d1
+	and.b	RXSLOT10,d1
+	cmpi.b	#0x0a,d1
+	bne	8b
+	move.b	RXSLOT10,d1
+	clr.b	RXSLOT10
+| both: d1 = decision
+6:	clr.b	RXSLOT4
+	cmpi.b	#0x1a,d1
+	bne	1f
+	jmp	0xbacc			| rematch
+1:	st	L_LEAVE			| game over: leave linked play once this is sent
+	jmp	0xbaf8
+9:	jmp	0xba9a			| not linked: the MD's own countdown
+
+| Round end sync (copied C2 $de90/$debe, move.b #$4c,$ffa530): whether the
+| match is over ($ffa141 bit 4, from each console's own set counters) is the
+| master's call; its $4c carries the bit and the slave adopts it.
+send_4c_master:
+	move.b	#0x4c,MSG
+	move.b	0xffa141,MSG+1
+	rts
+send_4c_slave:
+	move.b	#0x4c,MSG
+	btst	#4,0xffa7b9		| argument of the master's $4c (slot c)
+	bne	1f
+	bclr	#4,0xffa141		| the match goes on
+	rts
+1:	bset	#4,0xffa141		| over: as MD $b868 does when it decides so
+	bne	2f
+	jsr	0x32ec			| round counters from the options, for a rematch
+	bset	#5,0xffa170
+	jsr	0x16e3c
+2:	rts
