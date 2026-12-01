@@ -39,7 +39,8 @@ python tests/test_wire.py    # two consoles on one cable, instruction-interleave
 
 ## Cable (real hardware, untested)
 
-DE-9 male to male, EXT port to EXT port, Model 1 consoles only:
+DE-9 male to male, EXT port to EXT port, Model 1 consoles only (pin numbers,
+parts and checks: [docs/cable.md](docs/cable.md)):
 
 | Console A | | Console B |
 |---|---|---|
