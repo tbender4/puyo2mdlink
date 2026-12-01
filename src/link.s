@@ -142,6 +142,7 @@ tasks_post:
 	bne	3f
 	clr.b	L_LEAVE
 	move.w	#0x0202,0xffa142
+	bsr	opts_restore
 3:	cmpi.b	#4,0xffa142
 	beq	2f
 	andi.b	#0xc3,REQFLAGS
@@ -335,6 +336,8 @@ link_up:
 	clr.b	RXSLOT4
 	clr.b	RXSLOT9
 	clr.b	RXSLOT10
+	clr.b	RXSLOT14
+	clr.b	L_STEP
 	clr.b	L_LEAVE
 	clr.b	L_PADS
 	clr.b	L_CURSOR
@@ -558,16 +561,30 @@ rule_hook:
 	bne	8f
 	btst	#2,REQFLAGS		| the message mailbox must be free
 	bne	8f
-	move.b	#0x07,MSG
+	tst.b	L_STEP
+	bne	1f
+	move.b	#0x07,MSG		| step 0: rule
 	move.b	CURSOR,MSG+1
 	bset	#2,REQFLAGS
+	st	L_STEP
+	bra	8f
+1:	clr.b	L_STEP			| step 1: match options
+	move.b	#0x1e,MSG
+	bsr	opts_pack
+	move.b	d0,MSG+1
+	bset	#2,REQFLAGS
 	bra	9f
-2:	moveq	#0x0f,d0		| slave: wait for slot 7
+2:	moveq	#0x0f,d0		| slave: wait for slot 7 (rule) and slot 14 (options)
 	and.b	RXSLOT7,d0
 	cmpi.b	#7,d0
 	bne	8f
+	cmpi.b	#0x1e,RXSLOT14
+	bne	8f
 	move.b	RXSLOT7+1,CURSOR
 	clr.b	RXSLOT7
+	move.b	RXSLOT14+1,d0
+	clr.b	RXSLOT14
+	bsr	opts_apply
 9:	clr.b	RXSLOT4			| leftovers of the rule screen
 	clr.b	RXSLOT9
 	clr.b	L_PADS
@@ -575,6 +592,52 @@ rule_hook:
 8:	subq.l	#6,SCRIPT_PC		| run this call op again next frame
 	st	SCRIPT_STOP
 	rts
+
+| MD options that change play, master's for the match: MARGIN TIME index
+| ($ff4803), SOUSAI ($ff4812), RENSA SIBARI ($ff4817). Packed margin<<4 |
+| rensa<<1 | sousai. The slave keeps its own in L_OPTBAK, put back when it
+| leaves linked play (opts_restore).
+	.equ	OPT_MARGIN, 0xff4803
+	.equ	OPT_SOUSAI, 0xff4812
+	.equ	OPT_RENSA,  0xff4817
+	.equ	RXSLOT14, 0xffa7bc
+	.equ	L_STEP,   0xffa576	| rule_hook: rule sent, options next
+	.equ	L_OPTBAK, 0xffa577	| slave: own margin, sousai, rensa, then 1 = saved
+opts_pack:
+	move.b	OPT_MARGIN,d0
+	lsl.b	#3,d0
+	or.b	OPT_RENSA,d0
+	add.b	d0,d0
+	or.b	OPT_SOUSAI,d0
+	rts
+opts_apply:
+	tst.b	L_OPTBAK+3
+	bne	1f
+	move.b	OPT_MARGIN,L_OPTBAK
+	move.b	OPT_SOUSAI,L_OPTBAK+1
+	move.b	OPT_RENSA,L_OPTBAK+2
+	st	L_OPTBAK+3
+1:	moveq	#1,d1
+	and.b	d0,d1
+	move.b	d1,OPT_SOUSAI
+	moveq	#0x0e,d1
+	and.b	d0,d1
+	lsr.b	#1,d1
+	move.b	d1,OPT_RENSA
+	lsr.b	#4,d0
+	move.b	d0,OPT_MARGIN
+	rts
+opts_restore:
+	tst.b	L_OPTBAK+3
+	beq	1f
+	move.b	L_OPTBAK,OPT_MARGIN
+	move.b	L_OPTBAK+1,OPT_SOUSAI
+	move.b	L_OPTBAK+2,OPT_RENSA
+	clr.b	L_OPTBAK+3
+	movem.l	d0-d2/a1-a2,-(sp)
+	jsr	0x1806			| MD: save block checksum and backup copy
+	movem.l	(sp)+,d0-d2/a1-a2
+1:	rts
 
 | End of the slave's settings task (C2 $65b4 jmp $a4d2): the MD may have
 | filled a piece queue before the master's table arrived. Fill those again
@@ -812,6 +875,7 @@ lost_check:
 	bne	1b
 	move.w	#0x2700,sr
 	move.w	#0x0202,0xffa142	| a soft reset keeps RAM: leave 4P first
+	bsr	opts_restore
 	movea.l	0.w,sp
 	jmp	0x200
 
