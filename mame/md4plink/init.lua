@@ -167,6 +167,15 @@ local function do_frame()
 			peer_reset('absent')
 			return
 		end
+		-- the arcade heartbeat arrives every 30 frames; silence = the other
+		-- instance is gone, so stop answering like an unplugged cable
+		v.silent = (#link.queue > 0) and 0 or (v.silent or 0) + 1
+		if v.silent > 240 then
+			log('peer silent for 4 s: cable unplugged')
+			link:reset()
+			peer_reset('absent')
+			return
+		end
 		for _, b in ipairs(link.queue) do v.outq[#v.outq + 1] = b end
 		link.queue = {}
 		while #v.inbuf > 0 do

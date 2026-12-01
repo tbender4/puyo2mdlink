@@ -122,7 +122,8 @@ tasks_pre:
 	beq	1f
 	clr.b	L_DROP
 	bsr	tasks_reset
-1:	lea	TCB_RX,a0
+1:	bsr	lost_check
+	lea	TCB_RX,a0
 	bsr	run_tcb
 	lea	0xffd000,a0
 	rts
@@ -175,6 +176,9 @@ link_init:
 	ori.w	#0x700,sr
 	clr.b	L_LOCK
 	clr.b	L_DROP
+	clr.w	LINKFLAG		| also after a soft reset (RAM kept)
+	clr.b	L_LOST
+	clr.b	L_LEAVE
 	move.w	#QUIET,d0		| a peer still linked to our old self must time out
 	bsr	wire_idle
 	move.w	(sp)+,sr
@@ -785,3 +789,34 @@ send_4c_slave:
 	bset	#5,0xffa170
 	jsr	0x16e3c
 2:	rts
+
+| Linked 4P only starts with the link up, so 4P with the link down means it
+| dropped (unplug, the other console reset or switched off). Show LINK LOST
+| for 2 s, then restart through the reset entry (RAM cleared, link re-elected).
+	.equ	L_LOST,   0xffa575	| frames left before the restart
+lost_check:
+	tst.b	L_LOST
+	bne	2f
+	cmpi.b	#4,0xffa142
+	bne	1f
+	tst.b	LINKFLAG
+	bmi	1f
+	move.b	#120,L_LOST
+	movem.l	d0-d7/a0-a6,-(sp)
+	lea	lost_text,a2
+	move.w	#0xc000,d2
+	jsr	0x1476			| MD text: [row][col] text $ff
+	movem.l	(sp)+,d0-d7/a0-a6
+1:	rts
+2:	subq.b	#1,L_LOST
+	bne	1b
+	move.w	#0x2700,sr
+	move.w	#0x0202,0xffa142	| a soft reset keeps RAM: leave 4P first
+	movea.l	0.w,sp
+	jmp	0x200
+
+lost_text:
+	.byte	7, 10
+	.ascii	"LINK LOST"
+	.byte	0xff
+	.even
