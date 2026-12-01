@@ -820,3 +820,11 @@ lost_text:
 	.ascii	"LINK LOST"
 	.byte	0xff
 	.even
+
+| MD $500 (tst.b $ffa026, pause allowed; a beq follows): no pause in linked
+| 4P, like the arcade; one paused console would leave the other playing.
+pause_gate:
+	cmpi.b	#4,0xffa142
+	beq	1f			| Z set: not allowed
+	tst.b	0xffa026
+1:	rts
