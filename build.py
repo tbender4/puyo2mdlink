@@ -163,29 +163,9 @@ def hooks(syms):
 # sprite list: two 4x2 sprites then a 3x2, each column-major.
 # One state per text and player count 2-4 (both consoles' pads), in link_menu's order.
 SIGN_TEXT = ("^ %dP LINK", "%dP WAITING", "%dP READY!")
-# '^' in SIGN_TEXT: the mode menu's own right arrow (MD stream 0xfbf8f) turned
-# to point up, 12 x 8; 1 = outline, 2 = fill
-def _menu_arrow():
-    """the mode menu's arrow (MD LZ stream 0xfbf8f, tiles 0-1 rows 2-13, pointing left)
-    turned to point up, 12 x 8; '1' outline, '2' fill"""
-    p = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'puyopuy2e',
-                          'Puyo Puyo 2 (Japan) (v1.1).md'), 'rb').read()
-    ring, pos, out, a = bytearray(256), 0, bytearray(), 0xfbf8f
-    while p[a]:
-        n = p[a]; a += 1
-        if n < 0x80:
-            for c in p[a:a + n]:
-                out.append(c); ring[pos] = c; pos = (pos + 1) & 255
-            a += n
-        else:
-            src = (pos - p[a] - 1) & 255; a += 1
-            for _ in range((n & 0x7f) + 3):
-                c = ring[src]; out.append(c); ring[pos] = c; pos = (pos + 1) & 255; src = (src + 1) & 255
-    rows = [[out[y * 4 + x // 2] >> (4 if x % 2 == 0 else 0) & 15 for x in range(8)] for y in range(2, 14)]
-    return tuple(''.join('.12'[min(rows[x][y], 2)] for x in range(12)) for y in range(8))
-
-
-UP_ARROW = _menu_arrow()
+# '^' in SIGN_TEXT: the mode menu's arrow (LZ stream 0xfbf8f, tiles 0-1 rows 2-13: 8 x 12,
+# pointing left; the menu flips it) turned to point up, 12 x 8; outline 1, fill made 15
+ARROW_STREAM = 0xfbf8f
 # The MD's text font: LZ stream 0x83438 of the MD ROM, '0'-'9' at tile 128, 'A'-'Z' at 138.
 # It has no '!': this one is drawn from its ':' and 'I' strokes.
 FONT_STREAM = 0x83438
@@ -217,25 +197,21 @@ def md_font(md):
     g.update({chr(65 + i): glyph(138 + i) for i in range(26)})
     g[' '] = [[0] * 8 for _ in range(8)]
     g['!'] = [[{'f': 15, '1': 1, '.': 0}[c] for c in r] for r in BANG]
+    a = lz_unpack(md, ARROW_STREAM)
+    rows = [[a[y * 4 + x // 2] >> (4 if x % 2 == 0 else 0) & 15 for x in range(8)] for y in range(2, 14)]
+    g['^'] = [[15 if rows[x][y] > 1 else rows[x][y] for x in range(12)] for y in range(8)]
     return g
 
 
 def line_image(font, text, w=88):
     """w x 16 pixels of one line, glyph rows 4-11, centred."""
     img = [[0] * w for _ in range(16)]
-    x = (w - sum(12 if ch == '^' else 8 for ch in text)) // 2
+    x = (w - sum(len(font[ch][0]) for ch in text)) // 2
     assert x >= 0, 'text wider than the line: ' + text
     for ch in text:
-        if ch == '^':
-            for y, row in enumerate(UP_ARROW):
-                for dx, v in enumerate(row):
-                    if v != '.':
-                        img[4 + y][x + dx] = 15 if v == '2' else 1
-            x += 12
-            continue
         for y, row in enumerate(font[ch]):
-            img[4 + y][x:x + 8] = row
-        x += 8
+            img[4 + y][x:x + len(row)] = row
+        x += len(row)
     return img
 
 
@@ -333,9 +309,10 @@ def assemble(src, md):
 def arcade_program(path):
     z = zipfile.ZipFile(path)
     even, odd = z.read('epr-17241.ic32'), z.read('epr-17240.ic31')
+    # the MAME set's CRCs: every C2 address and patch here assumes exactly these ROMs
+    assert (zlib.crc32(even), zlib.crc32(odd)) == (0x1cad1149, 0xbeecf96d), 'not the puyopuy2 program ROMs'
     prog = bytearray(len(even) * 2)
     prog[0::2], prog[1::2] = even, odd
-    assert (zlib.crc32(prog[0::2]), zlib.crc32(prog[1::2])) == (0x1cad1149, 0xbeecf96d), 'not the puyopuy2 program ROMs'
     return prog
 
 
@@ -349,7 +326,7 @@ def c2_blocks(prog, syms):
     for addr, new in PATCHES:
         o = c2(addr) - C2_BASE
         if isinstance(new, tuple):   # ('jsr', symbol, bytes replaced), padded with nops
-            new = bytes.fromhex('4eb9') + struct.pack('>I', syms[new[1]]) + bytes.fromhex('4e71') * ((new[2] - 6) // 2)
+            new = jsr(syms[new[1]]) + bytes.fromhex('4e71') * ((new[2] - 6) // 2)
         out[o:o + len(new)] = new
     end = C2_BASE + len(out)
     veneers = {}
