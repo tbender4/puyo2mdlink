@@ -124,6 +124,7 @@ def hooks(syms):
         (0x89b2, bytes.fromhex('41f900ffd000'), jsr(ENTRY['tasks_pre'])),
         (0x89ec, bytes.fromhex('203900ffa184'), jmp(ENTRY['tasks_post'])),
         (0x161b6, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # 2P VS menu entry
+        (0x1cbe0, bytes.fromhex('00008978'), struct.pack('>I', syms['vs_gate'])),  # mode menu: call vs_gate, not the fade
         (0x24fc6, bytes.fromhex('123900fff071'), jmp(syms['rule_input'])),  # rule select input
         (0xba94, bytes.fromhex('103900fff071'), jmp(syms['match_end_input'])),  # match end countdown
         (0x500, bytes.fromhex('4a3900ffa026'), jsr(syms['pause_gate'])),  # no pause in linked 4P

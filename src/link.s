@@ -145,6 +145,8 @@ tasks_post:
 	bsr	opts_restore
 3:	cmpi.b	#4,0xffa142
 	beq	2f
+	tst.b	L_VSW			| vs_wait talks before 4P starts
+	bne	2f
 	andi.b	#0xc3,REQFLAGS
 2:	lea	TCB_TX,a0
 run_tcb:
@@ -337,6 +339,8 @@ link_up:
 	clr.b	RXSLOT9
 	clr.b	RXSLOT10
 	clr.b	RXSLOT14
+	clr.b	RXSLOT5
+	clr.b	L_VSW
 	clr.b	L_STEP
 	clr.b	L_LEAVE
 	clr.b	L_PADS
@@ -500,18 +504,13 @@ start_byte:
 	move.b	#2,L_PHASE		| empty frame: body phase ends at once
 6:	rts
 
-| Script for the 2P VS menu entry (switch table at MD $161b6): with the link
-| up take the MD's own unused 4P start ($163a8: $ffa142 = 4, all four players
-| present), else the normal 2P VS script. Op 23 = goto if byte at addr == value.
-	.even
+| Mode menu: the script's call of the fade (MD $1cbde, call $8978, right
+| after the menu input) goes to vs_gate, which fades once it has decided.
+
+| 2P VS menu entry (switch table at MD $161b6): linked or local, as vs_gate decided.
 vs_script:
-	.word	23, 0x00ff, 0xa500
-	.byte	0x81, 0
-	.word	0x0001, 0x63a8
-	.word	23, 0x00ff, 0xa500
-	.byte	0x82, 0
-	.word	0x0001, 0x63a8
-	.word	6, 0x0001, 0x63e0
+	.word	5
+	.long	vs_pick
 
 | MD $4ae4 (moveq #4,d2; cmpi.b #5,$ff480e): C2 $6358-$637c in linked 4P
 | starts the arcade task that sends the master's piece table and level to
@@ -892,3 +891,92 @@ pause_gate:
 	beq	1f			| Z set: not allowed
 	tst.b	0xffa026
 1:	rts
+
+| 2P VS picked on the mode menu with the link up (vs_gate, in place of the fade):
+| wait for the other console to pick it too.
+| The first one in announces itself (slot 5 $15) and becomes master when the
+| other answers ($25); the second sees $15, answers and becomes slave; picked
+| at the same moment, the power-on election decides. B leaves ($35) for a
+| local 2P VS. Runs as a script call, re-run every frame while waiting.
+	.equ	RXSLOT5,  0xffa7aa
+	.equ	L_VSW,    0xffa57a	| 0 idle, 1 waiting (sent $15), $ff leaving
+	.equ	L_VSMODE, 0xffa57b	| vs_gate's decision: nonzero = linked
+	.equ	VS_LOCAL, 0x163e0	| MD's own 2P VS script
+	.equ	VS_LINKED, 0x163a8	| MD's unused 4P start
+vs_gate:
+	clr.b	L_VSMODE
+	cmpi.b	#1,0xffa05a		| 2P VS picked on the mode menu
+	bne	9f
+	tst.b	LINKFLAG
+	bpl	9f
+	moveq	#0,d0
+	move.b	PADS1,d0
+	or.b	PADS2,d0
+	tst.b	L_VSW
+	bmi	5f			| leaving: $35 still to send
+	bne	2f
+| first frame
+	cmpi.b	#0x15,RXSLOT5
+	beq	join_slave		| the other console is already waiting
+	btst	#2,REQFLAGS
+	bne	vs_again
+	move.b	#0x15,MSG
+	bset	#2,REQFLAGS
+	move.b	#1,L_VSW
+	movem.l	d0-d7/a0-a6,-(sp)
+	lea	wait_text,a2
+	move.w	#0xc000,d2
+	jsr	0x1476
+	movem.l	(sp)+,d0-d7/a0-a6
+	bra	vs_again
+| waiting
+2:	cmpi.b	#0x25,RXSLOT5
+	beq	3f
+	cmpi.b	#0x15,RXSLOT5		| both picked at once
+	bne	4f
+	cmpi.b	#0x82,LINKFLAG		| election slave joins, master keeps waiting
+	beq	join_slave
+4:	btst	#4,d0			| B: play locally
+	beq	vs_again
+	st	L_VSW
+5:	btst	#2,REQFLAGS
+	bne	vs_again
+	move.b	#0x35,MSG
+	bset	#2,REQFLAGS
+	clr.b	L_VSW
+9:	jmp	0x8978			| local 2P VS: the menu fades as before
+3:	move.b	#0x81,LINKFLAG		| the other one joined: master
+	bra	go_linked
+join_slave:
+	btst	#2,REQFLAGS
+	bne	vs_again
+	move.b	#0x25,MSG
+	bset	#2,REQFLAGS
+	move.b	#0x82,LINKFLAG
+go_linked:
+	clr.b	L_VSW
+	clr.b	RXSLOT5
+	st	L_VSMODE
+	jmp	0x8978
+vs_again:
+	subq.l	#6,SCRIPT_PC		| run this call op again next frame
+	st	SCRIPT_STOP
+	rts
+
+vs_pick:
+	move.l	#VS_LOCAL,SCRIPT_PC
+	tst.b	L_VSMODE
+	beq	1f
+	tst.b	LINKFLAG		| the link may have dropped since
+	bpl	1f
+	move.l	#VS_LINKED,SCRIPT_PC
+1:	clr.b	L_VSMODE
+	rts
+
+wait_text:
+	.byte	11, 9
+	.ascii	"WAITING FOR 3P 4P"
+	.byte	0xfe, 12, 9		| $fe at an odd offset: no padding before the position
+	.ascii	"B BUTTON: 2P ONLY"
+	.byte	0xff
+	.even
