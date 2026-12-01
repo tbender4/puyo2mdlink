@@ -58,6 +58,7 @@
 	.equ	L_DROP,   0xffa56d	| link dropped, task runner restarts the tasks
 	.equ	L_STALL,  0xffa56e	| word, frames without progress
 	.equ	L_SPIN,   0xffa570	| byte, idle-loop counter, backoff entropy
+| $ffa571: the copied settings task's done byte (build.py PATCHES)
 
 	.equ	ST_PRESENT, 1
 	.equ	ST_MWAIT,   2
@@ -360,7 +361,6 @@ link_up:
 	clr.w	L_STALL
 	move.b	#ST_LINK,L_STATE
 	move.b	d0,LINKFLAG
-	move.b	d0,L_ELECT
 	tst.b	L_PHASE
 	beq	start_byte		| master: first header byte
 	rts
@@ -512,14 +512,6 @@ start_byte:
 	bne	6f
 	move.b	#2,L_PHASE		| empty frame: body phase ends at once
 6:	rts
-
-| Mode menu: the script's call of the fade (MD $1cbde, call $8978, right
-| after the menu input) goes to vs_gate, which fades once it has decided.
-
-| 2P VS menu entry (switch table at MD $161b6): linked or local, as vs_gate decided.
-vs_script:
-	.word	5
-	.long	vs_pick
 
 | MD $653a, the centre-panel Carbuncle's start: d0 = its position table index
 | * 8. As C2 $7f02-$7f20 (the MD port dropped the 4P case): 3P / 4P use entry 3,
@@ -866,18 +858,17 @@ match_end_input:
 	tst.b	LINKFLAG
 	bpl	9f
 	or.b	PADS2,d0
-	andi.b	#0x70,d0		| buttons
-	cmpi.b	#0x82,LINKFLAG
-	beq	5f
-| master
 	moveq	#0x0f,d1
 	and.b	RXSLOT4,d1
 	cmpi.b	#4,d1
 	bne	1f
-	or.b	RXSLOT4+1,d0		| the slave's presses
-	andi.b	#0x70,d0
+	or.b	RXSLOT4+1,d0		| the slave's presses, or ours kept from a busy frame
 	clr.b	RXSLOT4
-1:	tst.b	d0
+1:	andi.b	#0x70,d0		| buttons
+	cmpi.b	#0x82,LINKFLAG
+	beq	5f
+| master
+	tst.b	d0
 	bne	2f
 	cmpi.w	#1,0x28(a0)
 	bhi	4f
@@ -885,18 +876,23 @@ match_end_input:
 	bra	3f
 2:	moveq	#0x1a,d1		| rematch
 3:	btst	#2,REQFLAGS
-	bne	8f			| mailbox busy: decide next frame
+	bne	10f			| mailbox busy: decide next frame
 	move.b	d1,MSG
 	bset	#2,REQFLAGS
 	bra	6f
 4:	subq.w	#1,0x28(a0)
 8:	rts
+10:	move.b	#0x04,RXSLOT4		| keep the presses for next frame (slot 4 is
+	move.b	d0,RXSLOT4+1		| free on the slave here, read above on both)
+	rts
 | slave
 5:	tst.b	d0
 	beq	7f
 	btst	#2,REQFLAGS
-	bne	7f
-	move.b	#0x04,MSG
+	beq	11f
+	bsr	10b
+	bra	7f
+11:	move.b	#0x04,MSG
 	move.b	d0,MSG+1
 	bset	#2,REQFLAGS
 7:	cmpi.w	#1,0x28(a0)		| hold at 1: the master's timer decides
@@ -1060,7 +1056,7 @@ pause_gate:
 	bsr	start_pressed
 	beq	9f
 2:	addq.l	#4,sp
-	moveq	#0,d1			| a027: pad 1 (linked unpause ignores it)
+	moveq	#0,d1			| $ffa027: pad 1 (linked unpause ignores it)
 	jmp	0x53a			| the MD's pause
 9:	rts
 
@@ -1097,7 +1093,7 @@ start_pressed:
 
 | Mode menu, linked: on the 2P Carbuncle, Up/Down toggles LINK; a sign over it
 | (link_sign) shows (up arrow) nP LINK, then nP WAITING or nP READY! as the
-| other console is ready (slot 5: $15 ready, $35 not). Only the power-on master
+| other console is ready (slot 5: $15 ready, $35 not). Only the master
 | starts (A on either console; the slave asks with $55): it sends $25 and starts
 | when the slave accepts ($45, confirming itself) and not if it refuses ($65),
 | so starts never cross and neither console starts alone. n = pads on both
@@ -1115,7 +1111,7 @@ start_pressed:
 	.equ	L_GO,     0xffa57e	| 1 master waiting for the answer, 2 pulling, $81 / $82 agreed
 	.equ	L_SENT,   0xffa57f	| last ready state sent ($15 / $35)
 	.equ	L_SIGNTCB, 0xffa55c	| the sign's task (free in C2 and MD)
-	.equ	L_ELECT,  0xffa7c8	| power-on election role $81 / $82 ($ffa7c8-$ffa7d5 free in C2 and MD)
+| $ffa7c8-$ffa7d5: free in C2 and MD
 	.equ	L_PROBE1, 0xffa7c9	| pad_probe: port 1 TH-low bits 2-3, 0 = a pad is plugged in
 	.equ	L_PROBE2, 0xffa7ca	| port 2
 	.equ	L_MINE,   0xffa7cb	| this console's pads: bit 0 port 1, bit 1 port 2
@@ -1209,15 +1205,15 @@ link_menu:
 	bset	#2,REQFLAGS
 	move.b	RXSLOT5+1,L_PEER
 	clr.b	RXSLOT5
-	move.b	L_ELECT,L_GO		| $81 / $82: start here
+	move.b	LINKFLAG,L_GO		| $81 / $82: start here
 	ori.b	#0x10,d1
 	bra	6f
 31:	addq.b	#1,L_GOTIME		| not in a game it can leave: give up
 	bne	30f
 	clr.b	L_GO
-30:	cmpi.b	#0x82,L_ELECT
+30:	cmpi.b	#0x82,LINKFLAG
 	beq	20f
-| power-on master: the only one that starts (no crossed starts)
+| master: the only one that starts (no crossed starts)
 	cmpi.b	#1,L_GO
 	bne	5f
 	cmpi.b	#0x45,d4		| waiting for the slave's answer
@@ -1252,7 +1248,7 @@ link_menu:
 	clr.b	L_GOTIME
 	move.b	#1,L_GO
 	bra	7f
-| power-on slave: asks the master, answers its start
+| slave: asks the master, answers its start
 20:	cmpi.b	#0x25,d4
 	bne	22f
 	move.b	RXSLOT5+1,L_PEER
@@ -1452,6 +1448,10 @@ vs_gate:
 9:	clr.b	L_GO
 	jmp	0x8978
 
+| 2P VS menu entry (switch table at MD $161b6): linked or local, as vs_gate decided.
+vs_script:
+	.word	5
+	.long	vs_pick
 vs_pick:
 	move.l	#VS_LOCAL,SCRIPT_PC
 	tst.b	L_VSMODE

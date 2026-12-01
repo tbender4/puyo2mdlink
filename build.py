@@ -49,7 +49,7 @@ GAPS = [
     (0xc63e, 0xc654),     # wait for the peer's slot c before continuing
     (0xdb24, 0xdb98), (0xdc82, 0xdd28),   # round result (slot d)
     (0xde7c, 0xdf36), (0xe186, 0xe196),   # round end sync (slot c); the arcade's coin continue ($e02c-$e110) is replaced by match_end_input
-    (0xeb0a, 0xeb1c),
+    (0xeb0a, 0xeb1c),     # linked slave: d3 = 2, d4 = 8 (its players are 3P/4P)
 ]
 # Byte patches on copied C2 code: (C2 address, new bytes or ('jsr', symbol, bytes replaced)).
 # No C2 bytes are kept here to check against: arcade_program() checks the ROM's CRCs instead.
@@ -66,9 +66,9 @@ PATCHES = [
     (0x6548, bytes.fromhex('00ffa571')),
     (0x65b0, bytes.fromhex('00ffa571')),
 ]
-# Not spliced, by choice: $627e (arcade coin/attract screen), $7f0e (ready sprite
-# position; next aligned instruction is a pc-indexed table read). $6338/$6358 are
-# round_hook/handicap_hook in link.s.
+# Not spliced, by choice: $627e (arcade coin/attract screen). Hooks in link.s instead:
+# $7f0e carby_pos (the next aligned instruction is a pc-indexed table read), $6338
+# round_hook, $6358 handicap_hook.
 PAD_OK = set()   # C2 joypad reads checked by hand (arcade and MD pad bits differ)
 # Hand-picked targets the alignment cannot give
 TARGET_FIX = {
@@ -89,7 +89,8 @@ RELOC_FIX = {
     0x65b4: ('abs', 'slave_done'),             # slave's settings task end: refill the piece queues
     0x5042: ('bcc', 0xa164),                   # bcs.w $bd98: the MD's twin also clears $ffa026 first (pause off)
 }
-# code addresses stored as data: the $d42c task's state table ($ffa506), 16 entries
+# code addresses stored as data: the $d42c task's state table ($ffa506), 16 entries, all
+# but state 11 an rts (C2 $e15a, MD $bb44)
 LONGS = [(0xd4c4 + 4 * i, ('c2', 0xd95a) if i == 11 else 0xbb44) for i in range(16)]
 
 try:
@@ -116,8 +117,7 @@ def c2(addr):
     raise ValueError('C2 %x is not copied' % addr)
 
 
-C2_SYMS = {'c2_parser': 0x18386, 'c2_builder': 0x1853c, 'c2_match': 0xd42c,
-           'c2_panel': 0xd504, 'c2_summary': 0x1911a, 'c2_settings': 0x64b2}
+C2_SYMS = {'c2_parser': 0x18386, 'c2_builder': 0x1853c, 'c2_settings': 0x64b2}
 
 def jsr(a):
     return b'\x4e\xb9' + struct.pack('>I', a)
