@@ -12,7 +12,7 @@ SPLICES = [
     (0x801a, 0x8028, 0x6608, 0x660e, '303900ffd094'),
     (0xc026, 0xc040, 0xa3c0, 0xa3ca, '103c00614ef9'),
     (0xc32a, 0xc35c, 0xa6b4, 0xa6be, '4228002b4eb9'),
-    (0xc63e, 0xc658, 0xa924, 0xa92c, '6700121e303c'),
+    (0xc63a, 0xc658, 0xa924, 0xa92c, '6700121e303c'),
     (0xdb24, 0xdbe0, 0xb79a, 0xb82a, '670000066100'),
     (0xdc82, 0xdd2e, 0xb8cc, 0xb8d2, '4eb900008b2e'),
     (0xde7c, 0xdf36, 0xba10, 0xba48, '0839000400ff'),
@@ -22,9 +22,9 @@ SPLICES = [
 
 # RELOCS: (C2 instruction, kind, target); target = MD address or ('c2', C2 address)
 RELOCS = [
-    (0x18386, 'abs', ('c2', 110556)),  # C2 target $1afdc
+    (0x18386, 'abs', ('c2', 0x1afdc)),  # C2 target $1afdc
     (0x1838c, 'abs', 0x8aec),  # C2 target $a506
-    (0x183bc, 'bra', 1179668),  # fixed by hand
+    (0x183bc, 'bra', 0x120014),  # fixed by hand
     (0x183c0, 'abs', 0x0),  # C2 target $1a788
     (0x183d2, 'bra', 0x120014),  # C2 target $181ea
     (0x183de, 'bcc', 0x120018),  # C2 target $18812
@@ -38,13 +38,13 @@ RELOCS = [
     (0xd484, 'bcc', 0xbb44),  # C2 target $e15a
     (0xd490, 'bcc', 0xbb44),  # C2 target $e15a
     (0xd4b0, 'bsr', 0x8aec),  # C2 target $a506
-    (0xd51a, 'pc16', ('c2', 57946)),  # C2 target $e25a
+    (0xd51a, 'pc16', ('c2', 0xe25a)),  # C2 target $e25a
     (0xd51e, 'abs', 0x188c),  # C2 target $1a3a
     (0xd530, 'abs', 0x10f0),  # C2 target $102c
-    (0xd540, 'pc16', ('c2', 57954)),  # C2 target $e262
+    (0xd540, 'pc16', ('c2', 0xe262)),  # C2 target $e262
     (0xd544, 'abs', 0x188c),  # C2 target $1a3a
     (0xd556, 'abs', 0x10f0),  # C2 target $102c
-    (0xd55c, 'pc16', ('c2', 57962)),  # C2 target $e26a
+    (0xd55c, 'pc16', ('c2', 0xe26a)),  # C2 target $e26a
     (0xd568, 'abs', 0xed2),  # C2 target $e0e
     (0xd57a, 'abs', 0x10f0),  # C2 target $102c
     (0xd5a2, 'abs', 0x8aec),  # C2 target $a506
@@ -61,20 +61,20 @@ RELOCS = [
     (0xd6b0, 'abs', 0x10f0),  # C2 target $102c
     (0xd6be, 'abs', 0x1e06),  # C2 target $1ffe
     (0xd6cc, 'bsr', 0x8aec),  # C2 target $a506
-    (0xd706, 'abs', ('c2', 103090)),  # C2 target $192b2
-    (0xd71c, 'pc16', ('c2', 57930)),  # C2 target $e24a
+    (0xd706, 'abs', ('c2', 0x192b2)),  # C2 target $192b2
+    (0xd71c, 'pc16', ('c2', 0xe24a)),  # C2 target $e24a
     (0xd720, 'abs', 0x188c),  # C2 target $1a3a
-    (0xd73c, 'abs', ('c2', 103090)),  # C2 target $192b2
-    (0xd756, 'abs', ('c2', 102850)),  # C2 target $191c2
-    (0xd774, 'abs', ('c2', 102850)),  # C2 target $191c2
-    (0xd78c, 'abs', ('c2', 102850)),  # C2 target $191c2
-    (0xd7be, 'abs', ('c2', 103090)),  # C2 target $192b2
-    (0xd7d4, 'pc16', ('c2', 57938)),  # C2 target $e252
+    (0xd73c, 'abs', ('c2', 0x192b2)),  # C2 target $192b2
+    (0xd756, 'abs', ('c2', 0x191c2)),  # C2 target $191c2
+    (0xd774, 'abs', ('c2', 0x191c2)),  # C2 target $191c2
+    (0xd78c, 'abs', ('c2', 0x191c2)),  # C2 target $191c2
+    (0xd7be, 'abs', ('c2', 0x192b2)),  # C2 target $192b2
+    (0xd7d4, 'pc16', ('c2', 0xe252)),  # C2 target $e252
     (0xd7d8, 'abs', 0x188c),  # C2 target $1a3a
-    (0xd7f4, 'abs', ('c2', 103090)),  # C2 target $192b2
-    (0xd80e, 'abs', ('c2', 102850)),  # C2 target $191c2
-    (0xd82c, 'abs', ('c2', 102850)),  # C2 target $191c2
-    (0xd844, 'abs', ('c2', 102850)),  # C2 target $191c2
+    (0xd7f4, 'abs', ('c2', 0x192b2)),  # C2 target $192b2
+    (0xd80e, 'abs', ('c2', 0x191c2)),  # C2 target $191c2
+    (0xd82c, 'abs', ('c2', 0x191c2)),  # C2 target $191c2
+    (0xd844, 'abs', ('c2', 0x191c2)),  # C2 target $191c2
     (0xd852, 'bcc', 0xbb44),  # C2 target $e15a
     (0xd8e4, 'abs', 0x8ab8),  # C2 target $a4d2
     (0xd96a, 'abs', 0x7d4a),  # C2 target $9726
@@ -96,19 +96,19 @@ RELOCS = [
     (0x65b4, 'abs', 'slave_done'),  # fixed by hand
     (0x65c6, 'bcc', 0x4bec),  # C2 target $6474
     (0x65d0, 'bcc', 0x4bec),  # C2 target $6474
-    (0x4dba, 'abs', ('c2', 54316)),  # C2 target $d42c
+    (0x4dba, 'abs', ('c2', 0xd42c)),  # C2 target $d42c
     (0x4dc0, 'bsr', 0x8a54),  # C2 target $a46e
-    (0x4dd0, 'abs', ('c2', 54532)),  # C2 target $d504
+    (0x4dd0, 'abs', ('c2', 0xd504)),  # C2 target $d504
     (0x4dd6, 'bsr', 0x8a54),  # C2 target $a46e
     (0x4de6, 'abs', 0xb6f4),  # C2 target $da74
     (0x4dec, 'bsr', 0x8a54),  # C2 target $a46e
-    (0x4f26, 'abs', ('c2', 102682)),  # C2 target $1911a
+    (0x4f26, 'abs', ('c2', 0x1911a)),  # C2 target $1911a
     (0x4f2c, 'bsr', 0x8aec),  # C2 target $a506
-    (0x5038, 'abs', ('c2', 102682)),  # C2 target $1911a
+    (0x5038, 'abs', ('c2', 0x1911a)),  # C2 target $1911a
     (0x503e, 'bsr', 0x5ea8),  # C2 target $7878
-    (0x5042, 'bcc', 0xa16a),  # C2 target $bd98
+    (0x5042, 'bcc', 0xa164),  # fixed by hand
     (0x5046, 'bsr', 0x120018),  # C2 target $bd96
-    (0x5078, 'abs', ('c2', 102682)),  # C2 target $1911a
+    (0x5078, 'abs', ('c2', 0x1911a)),  # C2 target $1911a
     (0x507e, 'bsr', 0x8aec),  # C2 target $a506
     (0x5082, 'bsr', 0x484e),  # C2 target $605c
     (0x5362, 'bsr', 0x3d5e),  # C2 target $5572
@@ -119,6 +119,7 @@ RELOCS = [
     (0x7f94, 'bcc', 0x674a),  # C2 target $8152
     (0xc03a, 'abs', 0x1b1b8),  # C2 target $1f374
     (0xc356, 'abs', 0x8aec),  # C2 target $a506
+    (0xc63a, 'bcc', 0xbb44),  # C2 target $e15a
     (0xc650, 'bcc', 0xbb44),  # C2 target $e15a
     (0xdb28, 'bsr', 0xbc12),  # C2 target $e238
     (0xdb9e, 'abs', 0x1b1e8),  # C2 target $1f3ac

@@ -133,9 +133,6 @@ tasks_post:
 	beq	1f
 	movea.l	d0,a0
 	jsr	(a0)
-| The arcade code queues some game messages (e.g. the ready screen's $78)
-| in every mode; only linked 4P may send them. Packet bits 2-5 are those
-| messages; the heartbeat and status bits stay.
 1:	tst.b	L_LEAVE		| match_end_input's last message is out: leave 4P
 	beq	3f
 	btst	#2,REQFLAGS
@@ -143,6 +140,9 @@ tasks_post:
 	clr.b	L_LEAVE
 	move.w	#0x0202,0xffa142
 	bsr	opts_restore
+| The arcade code queues some game messages (e.g. the ready screen's $78)
+| in every mode; only linked 4P may send them. Packet bits 2-5 are those
+| messages; the heartbeat and status bits stay.
 3:	cmpi.b	#4,0xffa142
 	beq	2f
 	tst.l	L_SIGNTCB		| the mode menu talks before 4P starts
@@ -182,6 +182,7 @@ link_init:
 	clr.w	LINKFLAG		| also after a soft reset (RAM kept)
 	clr.b	L_LOST
 	clr.b	L_LEAVE
+	clr.l	L_SIGNTCB		| a soft reset on the mode menu leaves it stale
 	move.w	#QUIET,d0		| a peer still linked to our old self must time out
 	bsr	wire_idle
 	move.w	(sp)+,sr
@@ -654,7 +655,7 @@ slave_done:
 | a1 = queue: find its player task (TCB +$32 points at the queue); none yet
 | means the MD has not filled this queue either
 1:	lea	0xffd000,a0
-	move.w	#127,d3
+	move.w	#127,d3			| 128 TCBs like MD $89b8, $ffd000-$ffefff
 3:	tst.b	(a0)
 	beq	4f
 	cmpa.l	0x32(a0),a1

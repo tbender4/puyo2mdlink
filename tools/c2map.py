@@ -2,14 +2,14 @@
 """Dev tool: map arcade (C2) code addresses to their Mega Drive equivalents.
 
 Aligns the two programs instruction by instruction (difflib over capstone
-output, ROM addresses masked; cached in out/align.pkl), then for a set of C2
-blocks lists every reference leaving them with the MD address it maps to, or
-UNRESOLVED. Needs capstone.
+output, ROM addresses masked; cached in out/align.pkl). Needs capstone.
 
-usage: c2map.py [--emit] LO-HI [LO-HI ...]   e.g. c2map.py d42c-da74 1911a-19318
---emit prints build.RELOCS entries (review before pasting; UNRESOLVED needs a hand-picked target).
+usage: c2map.py --write              regenerate c2data.py from build.BLOCKS / build.GAPS
+       c2map.py --splice LO-HI ...   plan splices of C2 gaps, with warnings
+       c2map.py --votes ADDR ...     MD targets at the aligned call sites of a C2 routine
+       c2map.py LO-HI ...            references leaving C2 blocks and their MD twins
 """
-import difflib, os, pickle, re, sys
+import difflib, functools, os, pickle, re, sys
 import capstone
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
@@ -100,6 +100,7 @@ def site_votes(prog, md, amap, target):
     return votes
 
 
+@functools.lru_cache(maxsize=None)
 def md_branch_targets(md):
     t = {}
     for a, s, m, o in lin(md, 0x200, 0x30000):
@@ -151,11 +152,14 @@ def write_data(path):
     out += ['    (0x%x, 0x%x, 0x%x, 0x%x, %r),' % sp for sp in splices]
     out += [']', '', '# RELOCS: (C2 instruction, kind, target); target = MD address or (\'c2\', C2 address)', 'RELOCS = [']
     unresolved = []
+    mdi = {i[0]: i for i in lin(md, 0x200, 0x30000)}
+    def fmt(tgt):
+        return "('c2', 0x%x)" % tgt[1] if isinstance(tgt, tuple) else '0x%x' % tgt if isinstance(tgt, int) else repr(tgt)
     for lo, hi in ranges:
         for a, m, t, absolute in refs(prog, [(lo, hi)]):
             if a in build.RELOC_FIX:
                 k, tgt = build.RELOC_FIX[a]
-                out.append('    (0x%x, %r, %r),  # fixed by hand' % (a, k, tgt))
+                out.append('    (0x%x, %r, %s),  # fixed by hand' % (a, k, fmt(tgt)))
                 continue
             if t in build.TARGET_FIX:
                 tgt = build.TARGET_FIX[t]
@@ -165,9 +169,13 @@ def write_data(path):
                 tgt = amap[t]
             else:
                 unresolved.append('%06x %s -> %06x' % (a, m, t)); continue
+            twin = mdi.get(amap.get(a))
+            top = twin and twin[2].split('.')[0]
+            x = top and (PCREL.fullmatch(top) or top in ('jsr', 'jmp', 'lea', 'pea')) and re.search(r'\$([0-9a-f]+)', twin[3])
+            if isinstance(tgt, int) and x and int(x.group(1), 16) != tgt:   # the MD changed this branch: pick by hand
+                unresolved.append('%06x %s -> %06x, but its MD twin %06x goes to %s' % (a, m, tgt, amap[a], x.group(1))); continue
             o = next(i[3] for i in lin(prog, a, a + 10) if i[0] == a)
-            out.append('    (0x%x, %r, %s),  # %s $%x' % (a, kind_of(a, m, o, absolute),
-                       '0x%x' % tgt if isinstance(tgt, int) else repr(tgt), m, t))
+            out.append('    (0x%x, %r, %s),  # C2 target $%x' % (a, kind_of(a, m, o, absolute), fmt(tgt), t))
     out.append(']')
     if unresolved:
         raise SystemExit('unresolved:\n  ' + '\n  '.join(unresolved))
@@ -175,18 +183,15 @@ def write_data(path):
 
 
 def splice(prog, md, amap, g0, g1):
-    """Plan a splice of C2 [g0, g1): returns (lo, hi, md_at, md_end, md_ret, warnings)."""
+    """Plan a splice of C2 [g0, g1): returns (lo, hi, md_at, md_ret, warnings)."""
     c2i = [i[0] for i in lin(prog, g0 - 0x80, g1 + 0x20)]
     g1 = min(a for a in c2i if a >= g1 and a in amap)
     ret = amap[g1]                         # MD twin of the first aligned instruction after the gap
-    lo = g0
-    prev = [a for a in c2i if a < lo and a in amap]
-    md_at = amap[prev[-1]] + (lo - prev[-1]) if prev and prev[-1] < lo else None
     # MD bytes replaced by the gap: from the end of the last aligned instruction before it
     k = max(a for a in c2i if a < g0 and a in amap)
     nxt = min(a for a in c2i if a > k)
     md_at = amap[k] + (nxt - k)
-    lo = max(g0, nxt)                      # a later start skips unwanted C2-only code
+    lo = nxt                               # C2 code from here on stands for the replaced MD bytes
     targets = md_branch_targets(md)
     def blocked(at):                       # an MD branch lands inside the jmp we would write
         return any(at < t < at + 6 for t in targets)
@@ -242,20 +247,10 @@ def main():
         for t in sys.argv[2:]:
             print(t, {'%x' % k: v for k, v in site_votes(prog, md, amap, int(t, 16)).items()})
         return
-    emit = '--emit' in sys.argv
-    blocks = [tuple(int(x, 16) for x in arg.split('-')) for arg in sys.argv[1:] if arg != '--emit']
+    blocks = [tuple(int(x, 16) for x in arg.split('-')) for arg in sys.argv[1:]]
     prog = build.arcade_program(build.ARCADE_ZIP)
     md = open(build.MD_ROM, 'rb').read()
     amap = alignment()
-    if emit:
-        for lo, hi in blocks:
-            for a, sz, m, o in lin(prog, lo, hi):
-                for r in [r for r in refs(prog, [(lo, hi)]) if r[0] == a]:
-                    t = r[2]
-                    inside = any(l <= t < h for l, h in blocks)
-                    tgt = "('c2', 0x%x)" % t if inside else ('0x%x' % amap[t] if t in amap else 'UNRESOLVED')
-                    print("    (0x%x, '%s', %s),%s# %s %s" % (a, kind_of(a, m, o, r[3]), tgt, ' ' * 4, m, o))
-        return
     for a, m, t, absolute in refs(prog, blocks):
         inside = next(('block %x' % lo for lo, hi in blocks if lo <= t < hi), None)
         mt = amap.get(t)

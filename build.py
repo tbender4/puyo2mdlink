@@ -11,8 +11,9 @@ lives in this repo.
 import argparse, os, shlex, shutil, struct, subprocess, sys, tempfile, zipfile, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MD_ROM = os.path.join(HERE, '..', 'puyopuy2e', 'Puyo Puyo 2 (Japan) (v1.1).md')
-ARCADE_ZIP = os.path.join(HERE, '..', 'puyopuy2e', 'puyopuy2.zip')
+PUYOPUY2E = os.path.join(HERE, '..', 'puyopuy2e')
+MD_ROM = os.path.join(PUYOPUY2E, 'Puyo Puyo 2 (Japan) (v1.1).md')
+ARCADE_ZIP = os.path.join(PUYOPUY2E, 'puyopuy2.zip')
 BASE = 0x120000            # link code; puyopuy2e uses 0x110000-0x118000
 C2_BASE = 0x122000         # copied arcade blocks
 ENTRY = {name: BASE + 4 * i for i, name in enumerate(
@@ -47,7 +48,7 @@ GAPS = [
 # Byte patches on copied C2 code: (C2 address, new bytes or ('jsr', symbol, bytes replaced)).
 # No C2 bytes are kept here to check against: arcade_program() checks the ROM's CRCs instead.
 PATCHES = [
-    (0x7fdc, bytes.fromhex('0070')),
+    (0x7fdc, bytes.fromhex('0070')),   # andi.b #3,d0 on the pads: MD buttons A/B/C are bits 4-6
     # packet builder: queues up to 40 bytes below 228 pending, which can pass the
     # 255-byte ring; below 215 it cannot (214 + 40 = 254)
     (0x18580, bytes.fromhex('00d7')),
@@ -57,13 +58,11 @@ PATCHES = [
     # settings task: clr.b $ffa055 would release the MD script's wait for the round;
     # clear a spare driver byte instead (the MD script never waits for this task)
     (0x6548, bytes.fromhex('00ffa571')),
-    (0x65b0, bytes.fromhex('00ffa571')),   # andi.b #3,d0 on the pads: MD buttons A/B/C are bits 4-6
+    (0x65b0, bytes.fromhex('00ffa571')),
 ]
-# Reviewed, still to splice: $6338/$6358 handicap screen (guard
-# needed, MD's own $ff480e logic shares the path), $64ae settings task, $7f0e,
-# $7f82, $7fda (pad bits: C2 andi #3 = MD andi #$70), $801a ready object,
-# $c026, $c32a, $c63e, $db24, $dc82, $de7c-$df36, $e02c, $e100, $e186, $eb0a.
-# $627e is the arcade coin/attract screen: not needed.
+# Not spliced, by choice: $627e (arcade coin/attract screen), $7f0e (ready sprite
+# position; next aligned instruction is a pc-indexed table read). $6338/$6358 are
+# round_hook/handicap_hook in link.s.
 PAD_OK = set()   # C2 joypad reads checked by hand (arcade and MD pad bits differ)
 # Hand-picked targets the alignment cannot give
 TARGET_FIX = {
@@ -82,6 +81,7 @@ TARGET_FIX = {
 RELOC_FIX = {
     0x183bc: ('bra', ENTRY['link_restart']),   # beq $181ea: skip the link-down screen
     0x65b4: ('abs', 'slave_done'),             # slave's settings task end: refill the piece queues
+    0x5042: ('bcc', 0xa164),                   # bcs.w $bd98: the MD's twin also clears $ffa026 first (pause off)
 }
 # code addresses stored as data: the $d42c task's state table ($ffa506), 16 entries
 LONGS = [(0xd4c4 + 4 * i, ('c2', 0xd95a) if i == 11 else 0xbb44) for i in range(16)]
@@ -113,10 +113,16 @@ def c2(addr):
 C2_SYMS = {'c2_parser': 0x18386, 'c2_builder': 0x1853c, 'c2_match': 0xd42c,
            'c2_panel': 0xd504, 'c2_summary': 0x1911a, 'c2_settings': 0x64b2}
 
+def jsr(a):
+    return b'\x4e\xb9' + struct.pack('>I', a)
+
+
+def jmp(a):
+    return b'\x4e\xf9' + struct.pack('>I', a)
+
+
 # (MD address, original bytes, new bytes)
 def hooks(syms):
-    jsr = lambda a: b'\x4e\xb9' + struct.pack('>I', a)
-    jmp = lambda a: b'\x4e\xf9' + struct.pack('>I', a)
     return [
         (0x308, bytes.fromhex('610000b8027cf8ff'), jsr(ENTRY['boot']) + b'\x4e\x71'),
         (0x376, bytes.fromhex('41f900ffa060'), jmp(ENTRY['waitvbl'])),
@@ -165,7 +171,6 @@ def _menu_arrow():
 
 
 UP_ARROW = _menu_arrow()
-PUYOPUY2E = os.path.join(HERE, '..', 'puyopuy2e')
 
 
 def sign_tiles():
@@ -255,7 +260,7 @@ def c2_blocks(prog, syms):
     for lo, hi, at, ret in layout():
         out += prog[lo:hi]
         if ret is not None:
-            out += b'\x4e\xf9' + struct.pack('>I', ret)
+            out += jmp(ret)
     for addr, new in PATCHES:
         o = c2(addr) - C2_BASE
         if isinstance(new, tuple):   # ('jsr', symbol, bytes replaced), padded with nops
@@ -280,7 +285,8 @@ def c2_blocks(prog, syms):
             struct.pack_into('>h', out, o + 2, target - (C2_BASE + o + 2))
             continue
         want = 0x61 if kind == 'bsr' else None
-        assert out[o + 1] == 0 and (out[o] == want if want else out[o] & 0xf0 == 0x60 and out[o] != 0x61),             'expected a 16-bit %s at %x' % (kind, addr)
+        assert out[o + 1] == 0 and (out[o] == want if want else out[o] & 0xf0 == 0x60 and out[o] != 0x61), \
+            'expected a 16-bit %s at %x' % (kind, addr)
         if kind == 'bra':
             out[o] = 0x60
         disp = target - (C2_BASE + o + 2)
@@ -288,7 +294,7 @@ def c2_blocks(prog, syms):
             disp = far(target) - (C2_BASE + o + 2)
         struct.pack_into('>h', out, o + 2, disp)
     for target in veneers:
-        out += b'\x4e\xf9' + struct.pack('>I', target)
+        out += jmp(target)
     return bytes(out)
 
 

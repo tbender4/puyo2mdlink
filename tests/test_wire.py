@@ -180,7 +180,8 @@ def wait_link(a, b, limit=1200):
             # linked; a slave may be a frame ahead of its master
             ok = (4, 5, 7) if x.flag == 0x81 else (3, 4, 5, 7)
             st = x.u8(0xffa560)
-            assert st != 5 or prev[x] == 5 or y.u8(0xffa560) in ok,                 '%s linked with no peer (states %d %d)' % (x.name, st, y.u8(0xffa560))
+            assert st != 5 or prev[x] == 5 or y.u8(0xffa560) in ok, \
+                '%s linked with no peer (states %d %d)' % (x.name, st, y.u8(0xffa560))
         prev = {a: a.u8(0xffa560), b: b.u8(0xffa560)}
         if a.flag & 0x80 and b.flag & 0x80 and a.u8(0xffa560) == 5 == b.u8(0xffa560):
             return i
