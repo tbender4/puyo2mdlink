@@ -1,0 +1,10 @@
+{
+  "plugin": {
+    "name": "md4plink",
+    "description": "Puyo Puyo 2 (Mega Drive) EXT-port link between two instances",
+    "version": "0.1.0",
+    "author": "puyo2mdlink",
+    "type": "plugin",
+    "start": "false"
+  }
+}

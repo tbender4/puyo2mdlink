@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Two Mega Drives on one EXT cable: runs the link driver of the built ROM on
+two Unicorn 68000 cores, interleaved a few instructions at a time, with the
+cable modelled pin by pin (D0-D3 straight, TH/TR crossed, pull-ups).
+
+Checks election, both byte streams in order, VBlank polls interrupting the
+idle poll, unplug/replug, a console reset and a count above the credit or above 32.
+Needs: pip install unicorn.
+usage: test_wire.py [--md ROM] [--arcade puyopuy2.zip]
+"""
+import os, random, struct, sys
+from unicorn import Uc, UC_ARCH_M68K, UC_MODE_BIG_ENDIAN
+from unicorn.m68k_const import UC_CPU_M68K_M68000, UC_M68K_REG_PC, UC_M68K_REG_A7, UC_M68K_REG_D7, UC_M68K_REG_SR
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import build
+
+STOP = 0x3ffff0
+TXRING, RXRING = 0xffa800, 0xffa900
+
+
+class Console:
+    def __init__(self, rom, syms, name, cable):
+        self.name, self.cable, self.s = name, cable, syms
+        self.ctrl, self.data = 0, 0
+        uc = self.uc = Uc(UC_ARCH_M68K, UC_MODE_BIG_ENDIAN, UC_CPU_M68K_M68000)
+        uc.mem_map(0, 0x400000)
+        uc.mem_write(0, rom)
+        uc.mem_write(STOP, b'\x4e\x71' * 4)
+        uc.mem_map(0xff0000, 0x10000)
+        uc.mmio_map(0xa10000, 0x1000, self.io_r, None, self.io_w, None)
+        uc.mmio_map(0xc00000, 0x1000, lambda uc, off, size, d: random.getrandbits(16), None,
+                    lambda *a: None, None)
+        self.main = None      # saved main-loop context (None = idle, start a poll)
+        self.sent, self.got = bytearray(), bytearray()
+        self.drops = 0
+
+    # cable: what this console reads on its EXT data register
+    def pins(self):
+        peer = self.cable.peer(self)
+        v = 0xff
+        if peer is not None:
+            if peer.ctrl & 0x0f == 0x0f:
+                v = (v & ~0x0f) | (peer.data & 0x0f)
+            if peer.ctrl & 0x40:
+                v = (v & ~0x20) | ((peer.data >> 1) & 0x20)   # peer TH -> our TR
+        return (v & ~self.ctrl) | (self.data & self.ctrl)
+
+    def io_r(self, uc, off, size, d):
+        if off in (6, 7):
+            return self.pins() & 0x7f
+        return 0xff
+
+    def io_w(self, uc, off, size, value, d):
+        if off in (6, 7):
+            self.data = value & 0xff
+        elif off in (0xc, 0xd):
+            self.ctrl = value & 0xff
+            peer = self.cable.peer(self)
+            assert not (peer and self.ctrl & 0x0f and peer.ctrl & 0x0f), 'both consoles drive D'
+
+    def u8(self, a): return self.uc.mem_read(a, 1)[0]
+    def u16(self, a): return struct.unpack('>H', self.uc.mem_read(a, 2))[0]
+    def w8(self, a, v): self.uc.mem_write(a, bytes([v & 0xff]))
+    def w16(self, a, v): self.uc.mem_write(a, struct.pack('>H', v & 0xffff))
+
+    def call(self, sym, d7=None, sp=0xfff000):
+        """Run a routine to completion (an interrupt or a fresh call)."""
+        uc = self.uc
+        saved = uc.context_save()
+        if d7 is not None:
+            uc.reg_write(UC_M68K_REG_D7, d7)
+        uc.reg_write(UC_M68K_REG_SR, 0x2700)    # supervisor; SR before A7 (stack swap)
+        uc.reg_write(UC_M68K_REG_A7, sp - 4)
+        uc.mem_write(sp - 4, struct.pack('>I', STOP))
+        uc.emu_start(self.s[sym] if isinstance(sym, str) else sym, STOP, count=200000)
+        assert uc.reg_read(UC_M68K_REG_PC) == STOP, '%s: %s did not return' % (self.name, sym)
+        uc.context_restore(saved)
+
+    def step_main(self, n):
+        """Advance the idle loop poll by up to n instructions."""
+        uc = self.uc
+        if self.main is None:
+            uc.reg_write(UC_M68K_REG_D7, 64)
+            uc.reg_write(UC_M68K_REG_SR, 0x2000)
+            uc.reg_write(UC_M68K_REG_A7, 0xffe000 - 4)
+            uc.mem_write(0xffe000 - 4, struct.pack('>I', STOP))
+            uc.reg_write(UC_M68K_REG_PC, self.s['link_poll'])
+        else:
+            uc.context_restore(self.main)
+        uc.emu_start(uc.reg_read(UC_M68K_REG_PC), STOP, count=n)
+        self.main = None if uc.reg_read(UC_M68K_REG_PC) == STOP else uc.context_save()
+
+    def vblank(self):
+        # the ISR uses its own stack area so it can interrupt step_main
+        self.call('link_vbl', sp=0xffd800)
+        self.call('link_poll', d7=8, sp=0xffd800)
+
+    def reset(self):
+        self.uc.mem_write(0xff0000, b'\0' * 0x10000)
+        self.main = None
+        self.call('link_init')
+
+    # game side: enqueue like C2 $18676, consume like $186ba
+    def enqueue(self, data):
+        for b in data:
+            if self.u16(0xffa524) >= 255:
+                return
+            head = self.u16(0xffa520)
+            self.w8(TXRING + head, b)
+            self.w16(0xffa520, (head + 1) & 0xff)
+            self.w16(0xffa524, self.u16(0xffa524) + 1)
+            self.sent.append(b)
+
+    def consume(self):
+        n = self.u16(0xffa52c)
+        tail = self.u16(0xffa52a)
+        for _ in range(n):
+            self.got.append(self.u8(RXRING + tail))
+            tail = (tail + 1) & 0xff
+        self.w16(0xffa52a, tail)
+        self.w16(0xffa52c, 0)
+
+    @property
+    def flag(self): return self.u8(0xffa500)
+
+
+class Cable:
+    def __init__(self): self.a = self.b = None; self.plugged = True
+    def peer(self, c):
+        if not self.plugged: return None
+        return self.b if c is self.a else self.a
+
+
+def frames(a, b, n, traffic=True, rng=random):
+    for _ in range(n):
+        for c in (a, b):
+            budget = rng.randint(200, 3000)          # idle time this frame
+            while budget > 0:
+                k = rng.randint(1, 7)
+                c.step_main(k)
+                other = b if c is a else a
+                other.step_main(rng.randint(1, 7))
+                budget -= k
+            c.vblank()                                # often lands mid-poll
+            if c.u8(0xffa56d):
+                c.drops += 1
+                c.w8(0xffa56d, 0)                     # task runner restarts tasks
+            if traffic and c.flag & 0x80:
+                if rng.random() < 0.3:
+                    c.enqueue(bytes(rng.getrandbits(8) for _ in range(rng.randint(1, 40))))
+                c.consume()
+
+
+def wait_link(a, b, limit=600):
+    for i in range(limit):
+        frames(a, b, 1, traffic=False)
+        if a.flag & 0x80 and b.flag & 0x80 and a.u8(0xffa560) == 5 == b.u8(0xffa560):
+            return i
+    raise AssertionError('no link: a=%02x b=%02x states %d %d' % (
+        a.flag, b.flag, a.u8(0xffa560), b.u8(0xffa560)))
+
+
+def check_streams(a, b):
+    for x, y in ((a, b), (b, a)):
+        assert x.sent[:len(y.got)] == y.got, '%s->%s stream corrupt' % (x.name, y.name)
+
+
+def drain(a, b, n=120):
+    frames(a, b, n, traffic=False)
+    for c in (a, b):
+        c.consume()
+    check_streams(a, b)
+    assert len(a.got) == len(b.sent) and len(b.got) == len(a.sent), 'bytes still in flight'
+
+
+def main():
+    random.seed(1)
+    md = sys.argv[sys.argv.index('--md') + 1] if '--md' in sys.argv else build.MD_ROM
+    arc = sys.argv[sys.argv.index('--arcade') + 1] if '--arcade' in sys.argv else build.ARCADE_ZIP
+    rom, syms = build.build(open(md, 'rb').read(), build.arcade_program(arc))
+    cable = Cable()
+    a, b = Console(rom, syms, 'A', cable), Console(rom, syms, 'B', cable)
+    cable.a, cable.b = a, b
+
+    # nothing connected: never links, never stalls the game
+    cable.plugged = False
+    a.reset()
+    for _ in range(100):
+        a.vblank(); a.step_main(500)
+    assert not a.flag & 0x80
+    cable.plugged = True
+
+    # A comes up first: A master
+    b.reset()
+    t = wait_link(a, b)
+    assert (a.flag, b.flag) == (0x81, 0x82), (hex(a.flag), hex(b.flag))
+    print('linked after %d frames: A=%02x B=%02x' % (t, a.flag, b.flag))
+    frames(a, b, 300)
+    drain(a, b)
+    print('streams ok: A->B %d bytes, B->A %d bytes' % (len(a.sent), len(b.sent)))
+
+    # unplug: both drop within the stall timeout, replug relinks
+    cable.plugged = False
+    frames(a, b, 260, traffic=False)
+    assert not a.flag & 0x80 and not b.flag & 0x80, 'no drop on unplug'
+    assert a.drops and b.drops, 'L_DROP not raised'
+    cable.plugged = True
+    for c in (a, b):
+        c.sent, c.got = bytearray(), bytearray()
+    t = wait_link(a, b)
+    print('relinked %d frames after replug: A=%02x B=%02x' % (t, a.flag, b.flag))
+    frames(a, b, 200)
+    drain(a, b)
+
+    # B resets mid-game: both recover
+    b.reset()
+    frames(a, b, 300, traffic=False)      # A notices and drops, then both re-elect
+    wait_link(a, b, 900)
+    for c in (a, b):
+        c.consume()
+        c.sent, c.got = bytearray(), bytearray()
+    frames(a, b, 200)
+    drain(a, b)
+    print('recovered from reset: A=%02x B=%02x' % (a.flag, b.flag))
+
+    # wire out of step: a count over B's free space, or over 32, makes B drop
+    def bad_count(poke):
+        a.enqueue(bytes(100))
+        for _ in range(100000):
+            a.step_main(3); b.step_main(3)
+            # B has the high nibble of A's count 32 (phase 5); A has not sent the low one
+            if (b.u8(0xffa566), b.u8(0xffa567), a.u8(0xffa568), a.u8(0xffa567)) == (5, 1, 32, 0):
+                break
+        else:
+            raise AssertionError('A never sent a count of 32')
+        poke()
+        drops = b.drops
+        frames(a, b, 5, traffic=False)
+        assert b.drops > drops, 'oversized count accepted'
+    bad_count(lambda: b.w16(0xffa52c, 250))       # B offered room for 32, now has 5
+    a.reset()                                     # only B dropped; A may never stall out
+    wait_link(a, b)
+    bad_count(lambda: (a.w8(0xffa569, 0x21), a.w8(0xffa568, 0x21)))  # low nibble 1: 33
+    print('oversized count drops the link')
+
+    # simultaneous power-on (same frame): election still resolves
+    for seed in range(5):
+        random.seed(100 + seed)
+        a.reset(); b.reset()
+        for c in (a, b):
+            c.sent, c.got = bytearray(), bytearray()
+        wait_link(a, b, 1200)
+        assert {a.flag, b.flag} == {0x81, 0x82}
+    print('simultaneous start resolves')
+    print('ok')
+
+
+if __name__ == '__main__':
+    main()
