@@ -133,7 +133,12 @@ tasks_post:
 	beq	1f
 	movea.l	d0,a0
 	jsr	(a0)
-1:	tst.b	L_LEAVE		| match_end_input's last message is out: leave 4P
+1:	tst.b	L_PULL		| join_check's answer unconfirmed for 256 frames: drop it
+	beq	4f
+	addq.b	#1,L_PULLT
+	bne	4f
+	clr.b	L_PULL
+4:	tst.b	L_LEAVE		| match_end_input's last message is out: leave 4P
 	beq	3f
 	btst	#2,REQFLAGS
 	bne	3f
@@ -146,6 +151,8 @@ tasks_post:
 3:	cmpi.b	#4,0xffa142
 	beq	2f
 	tst.l	L_SIGNTCB		| the mode menu talks before 4P starts
+	bne	2f
+	tst.b	L_PULL			| and join_check's answer from a 1P game
 	bne	2f
 	andi.b	#0xc3,REQFLAGS
 2:	lea	TCB_TX,a0
@@ -344,6 +351,7 @@ link_up:
 	clr.b	L_SENT			| the menu sends its ready state again
 	clr.b	L_STEP
 	clr.b	L_LEAVE
+	clr.b	L_PULL
 	clr.b	L_PADS
 	clr.b	L_CURSOR
 	clr.b	L_NIB
@@ -902,13 +910,16 @@ pause_gate:
 | so starts never cross and neither console starts alone. n = pads on both
 | consoles: each menu message carries its console's pad mask as the argument,
 | and the $25 / $45 pair fixes the masks link_count turns into the players.
+| A on a console whose peer is not ready pulls the peer in from a 1P game ($75;
+| join_check answers $85, this console commits with $95); no answer in 256 frames
+| gives up. Nothing reaches the menu while a start or pull is waiting.
 | menu_input replaces the menu task's pad read (MD $1dab4, a0 = menu task,
 | cursor $26(a0)); vs_gate replaces the script's fade call after the menu.
 	.equ	RXSLOT5,  0xffa7aa
 	.equ	L_VSMODE, 0xffa57b	| vs_gate's decision: nonzero = linked
 	.equ	L_WANT,   0xffa57c	| LINK toggled on
 	.equ	L_SIGNST, 0xffa57d	| sign state loaded in VRAM, +1 (0 none)
-	.equ	L_GO,     0xffa57e	| 1 master waiting for the answer, $81 / $82 agreed
+	.equ	L_GO,     0xffa57e	| 1 master waiting for the answer, 2 pulling, $81 / $82 agreed
 	.equ	L_SENT,   0xffa57f	| last ready state sent ($15 / $35)
 	.equ	L_SIGNTCB, 0xffa55c	| the sign's task (free in C2 and MD)
 	.equ	L_ELECT,  0xffa7c8	| power-on election role $81 / $82 ($ffa7c8-$ffa7d5 free in C2 and MD)
@@ -916,7 +927,9 @@ pause_gate:
 	.equ	L_PROBE2, 0xffa7ca	| port 2
 	.equ	L_MINE,   0xffa7cb	| this console's pads: bit 0 port 1, bit 1 port 2
 	.equ	L_PEER,   0xffa7cc	| the other console's, from its $25 / $45
-	.equ	L_GOTIME, 0xffa7cd	| master: frames waiting for the slave's answer
+	.equ	L_GOTIME, 0xffa7cd	| frames waiting for the other console's answer
+	.equ	L_PULL,   0xffa7ce	| join_check answered a pull ($85)
+	.equ	L_PULLT,  0xffa7cf	| frames since
 	.equ	MD_YIELD, 0x8aec
 	.equ	VS_LOCAL, 0x163e0	| MD's own 2P VS script
 	.equ	VS_LINKED, 0x163a8	| MD's unused 4P start
@@ -951,14 +964,7 @@ link_menu:
 1:	movea.l	d0,a1
 	tst.b	L_GO			| pads fixed once a start is under way
 	bne	16f
-	moveq	#3,d0
-	tst.b	L_PROBE1
-	beq	17f
-	bclr	#0,d0
-17:	tst.b	L_PROBE2
-	beq	18f
-	bclr	#1,d0
-18:	move.b	d0,L_MINE
+	bsr	pads_mine
 16:	btst	#2,REQFLAGS
 	bne	19f
 	move.b	L_MINE,MSG+1		| every menu message carries this console's pads
@@ -970,6 +976,8 @@ link_menu:
 	cmpi.b	#1,0x26(a0)
 	bne	2f
 	moveq	#1,d3
+	tst.b	L_GO			| no toggling while a start is under way
+	bne	2f
 	move.b	d1,d0
 	or.b	d2,d0
 	andi.b	#3,d0			| Up / Down
@@ -990,13 +998,31 @@ link_menu:
 	bne	15f
 	cmpi.b	#0x55,L_SENT
 	beq	4f
+	cmpi.b	#0x75,L_SENT
+	beq	4f
 15:	btst	#2,REQFLAGS
 	bne	4f
 	move.b	d0,MSG
 	bset	#2,REQFLAGS
 	move.b	d0,L_SENT
 4:	move.b	RXSLOT5,d4		| d4 = the other console's latest menu message
-	cmpi.b	#0x82,L_ELECT
+	cmpi.b	#2,L_GO
+	bne	30f
+	cmpi.b	#0x85,d4		| pulling the other console in: it can join
+	bne	31f
+	btst	#2,REQFLAGS
+	bne	7f
+	move.b	#0x95,MSG		| commit; it starts its join-in on this
+	bset	#2,REQFLAGS
+	move.b	RXSLOT5+1,L_PEER
+	clr.b	RXSLOT5
+	move.b	L_ELECT,L_GO		| $81 / $82: start here
+	ori.b	#0x10,d1
+	bra	6f
+31:	addq.b	#1,L_GOTIME		| not in a game it can leave: give up
+	bne	30f
+	clr.b	L_GO
+30:	cmpi.b	#0x82,L_ELECT
 	beq	20f
 | power-on master: the only one that starts (no crossed starts)
 	cmpi.b	#1,L_GO
@@ -1018,12 +1044,14 @@ link_menu:
 	beq	6f
 	cmpi.b	#0x55,d4		| the slave pressed A
 	beq	14f
+	cmpi.b	#0x75,d4		| or wants to pull this console in
+	beq	14f
 	move.b	d1,d0
 	or.b	d2,d0
 	andi.b	#0xf0,d0		| A, B, C, Start
 	beq	6f
 	cmpi.b	#0x15,d4
-	bne	7f			| not both ready: no start yet
+	bne	32f			| the other console is not ready: pull it in
 14:	btst	#2,REQFLAGS
 	bne	7f
 	move.b	#0x25,MSG		| start? the slave answers $45 or $65
@@ -1054,14 +1082,31 @@ link_menu:
 	or.b	d2,d0
 	andi.b	#0xf0,d0
 	beq	6f
+	cmpi.b	#0x15,d4
+	bne	32f
 	btst	#2,REQFLAGS		| A: ask the master to start
 	bne	7f
 	move.b	#0x55,MSG
 	bset	#2,REQFLAGS
 	move.b	#0x55,L_SENT
+	bra	7f
+32:	btst	#2,REQFLAGS		| pull the other console in from its 1P game
+	bne	7f
+	move.b	#0x75,MSG
+	bset	#2,REQFLAGS
+	move.b	#0x75,L_SENT
+	clr.b	RXSLOT5			| only an $85 answering this request commits
+	clr.b	L_GOTIME
+	move.b	#2,L_GO
 7:	andi.b	#0x0f,d1		| no button reaches the menu until both agreed
 	andi.b	#0x0f,d2
-6:	moveq	#0,d0			| the sign: hidden off 2P, without the link or a pad
+6:	cmpi.b	#2,L_GO			| waiting for an answer: nothing reaches the menu
+	bhi	60f
+	tst.b	L_GO
+	beq	60f
+	clr.b	d1
+	clr.b	d2
+60:	moveq	#0,d0			| the sign: hidden off 2P, without the link or a pad
 	tst.b	LINKFLAG
 	bpl	8f
 	tst.b	L_MINE
@@ -1111,6 +1156,50 @@ sign_load:
 	move.w	(sp)+,sr
 	movem.l	(sp)+,d0-d1/a2
 	rts
+
+| L_MINE = this console's pads (d0 too)
+pads_mine:
+	moveq	#3,d0
+	tst.b	L_PROBE1
+	beq	1f
+	bclr	#0,d0
+1:	tst.b	L_PROBE2
+	beq	2f
+	bclr	#1,d0
+2:	move.b	d0,L_MINE
+	rts
+
+| MD $15e94, in the MD's join-in check (a 1P game that a pad could join): the other
+| console's menu asks to pull this one in ($75); answer $85 and join in on its $95,
+| through the MD's own join-in (sound, the challenger banner, then its VS script,
+| whose goto now takes vs_script). L_PULL: answered, waiting for the $95; tasks_post
+| expires it. The title demo never reaches this check, so it is not pulled in.
+join_check:
+	tst.b	LINKFLAG
+	bpl	9f
+	move.b	RXSLOT5,d0
+	cmpi.b	#0x95,d0
+	bne	1f
+	tst.b	L_PULL
+	beq	9f
+	clr.b	RXSLOT5
+	clr.b	L_PULL
+	st	L_VSMODE
+	jmp	0x15ebc			| the MD's join-in
+1:	cmpi.b	#0x75,d0
+	bne	9f
+	btst	#2,REQFLAGS
+	bne	9f
+	clr.b	RXSLOT5
+	move.b	RXSLOT5+1,L_PEER
+	bsr	pads_mine
+	move.b	#0x85,MSG
+	move.b	d0,MSG+1
+	bset	#2,REQFLAGS
+	move.b	#1,L_PULL
+	clr.b	L_PULLT
+9:	btst	#0,0xffa13f		| the MD's own check: pad 1 absent?
+	jmp	0x15e9c
 
 | d4 = pad mask -> d4 = pads (flags set)
 pads_n:

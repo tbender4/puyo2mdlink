@@ -147,6 +147,8 @@ def hooks(syms):
         (0x4ae4, bytes.fromhex('74040c39000500ff480e'), jmp(syms['handicap_hook']) + bytes.fromhex('4e714e71')),
         (0xbe4, bytes.fromhex('0202000c6704020000cf'), jsr(syms['pad_probe']) + bytes.fromhex('4e714e71')),  # pad read: keep the TH-low bits
         (0x16e4e, bytes.fromhex('13fc000400ff'), jmp(syms['link_count'])),  # 4P start: players from both consoles' pads
+        (0x15e94, bytes.fromhex('0839000000ffa13f'), jmp(syms['join_check']) + bytes.fromhex('4e71')),  # 1P join-in check: pull-in
+        (0x166c0, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # join-in script's goto 2P VS
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
 
