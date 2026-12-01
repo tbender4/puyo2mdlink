@@ -5,9 +5,9 @@
 -- (src/link.s) against its own 68000: memory taps on the EXT data/control
 -- registers see the local console's TH/D writes and answer on TR/D at once,
 -- so nibbles move at local CPU speed. The bytes themselves travel between
--- the instances through puyo2link's generation-tagged journals
--- (transport.lua, unchanged). Election is played from the local driver's
--- own state byte, so side A always ends up master ($81) and B slave ($82).
+-- the instances through generation-tagged journals (transport.lua, from
+-- puyo2link). Election is played from the local driver's own state byte,
+-- so side A always ends up master ($81) and B slave ($82).
 --
 -- Tap and notifier handles live at file scope: MAME unsubscribes them when
 -- the userdata is garbage collected.
@@ -226,7 +226,7 @@ local function do_prestart()
 			dir .. '/' .. peer .. '_to_' .. side .. '.bin', log)
 		if not link then
 			-- journals are never reused: each pair of instances needs a fresh folder
-			log('[transport-error] ' .. tostring(err) .. ' (set MD4PLINK_DIR to a new folder, or use link2.ps1)')
+			log('[transport-error] ' .. tostring(err) .. ' (set MD4PLINK_DIR to a new folder, or use mame/link2.ps1)')
 			return
 		end
 	end

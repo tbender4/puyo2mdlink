@@ -174,7 +174,7 @@ function transport.new(out_raw, in_raw, log)
 	if not f then return nil, 'cannot open outgoing journal' end
 	local size = f:seek('end')
 	f:close()
-	if size ~= 0 then return nil, 'existing journal requires a fresh PUYO2_LINK_DIR' end
+	if size ~= 0 then return nil, 'existing journal: each session needs a fresh folder' end
 	return self
 end
 

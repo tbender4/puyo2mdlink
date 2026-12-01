@@ -12,8 +12,8 @@ runs the arcade's own link code next to the Mega Drive game.
 console plays its own two fields; the centre panel shows the other console's players as the
 arcade's 3P / 4P mini fields.*
 
-> **Status:** works in MAME (two linked instances). Not yet tried on real consoles. Feedback
-> welcome, especially from anyone with two Model 1 consoles.
+> **Status:** works in BizHawk and MAME (two linked instances). Not yet tried on real consoles.
+> Feedback welcome, especially from anyone with two Model 1 consoles.
 
 ## What it does
 
@@ -69,10 +69,37 @@ python build.py [--md "Puyo Puyo 2 (Japan) (v1.1).md"] [--arcade puyopuy2.zip] [
   `apt-get download binutils-m68k-linux-gnu`, `dpkg -x` it into `~/m68k/root` and put wrappers
   in `~/m68k/bin` (build.py adds that folder to `PATH` in WSL).
 
-## Play in MAME
+## Play in BizHawk
 
-`.\link2.ps1` starts two `megadrij` instances with the `md4plink` plugin (`mame/md4plink`),
-which joins their EXT ports. Side A is players 1 and 2, side B players 3 and 4.
+`.\bizhawk\link2.ps1` starts two EmuHawk instances (Genesis core) running the Lua script
+`bizhawk/md4plink.lua`. Side A is players 1 and 2, side B players 3 and 4. The script finds
+`EmuHawk.exe` on `PATH`; otherwise pass `-EmuHawk path\to\EmuHawk.exe`.
+
+BizHawk Lua cannot drive the EXT pins, so this link skips the wire: it completes each
+console's election and moves the link bytes between the two consoles' buffers once per frame.
+Side B runs with its own `config_B.ini` (copied from `config.ini` the first time), so on a
+fresh BizHawk install start and close EmuHawk once before the first run.
+
+Add `-Pads` once to bind four players (rewrites the Genesis binds in both configs and turns on
+background input, so each window hears its players without focus):
+
+| Player | Window | Keyboard (move, A B C, Start) | Pad |
+|---|---|---|---|
+| 1 | A | W A S D, Z X C, E | 1 |
+| 2 | A | Y G H J, V B N, U | 2 |
+| 3 | B | arrows, `,` `.` `/`, Enter | 3 |
+| 4 | B | numpad 8 4 5 6, 1 2 3, numpad Enter | 4 |
+
+Pad n is BizHawk's `Xn` (or `Jn` for a plain joystick): the nth controller in SDL's device
+list, renumbered when one is plugged or unplugged, so plug all pads in before starting.
+Background input means keys typed into other programs also reach the game.
+
+## Play in MAME (alternative)
+
+`.\mame\link2.ps1` starts two `megadrij` instances with the `md4plink` plugin
+(`mame/md4plink`), which joins their EXT ports at the pin level, as the cable would. This is
+the development and test path. The script finds `mame.exe` on `PATH`; otherwise pass
+`-Mame path\to\mame.exe`.
 
 ## Real hardware
 
