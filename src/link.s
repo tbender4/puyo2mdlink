@@ -1050,9 +1050,9 @@ start_pressed:
 	.equ	MD_YIELD, 0x8aec
 	.equ	VS_LOCAL, 0x163e0	| MD's own 2P VS script
 	.equ	VS_LINKED, 0x163a8	| MD's unused 4P start
-	.equ	SIGN_TILE, 0x590	| 18 tiles below the hscroll table ($b800), unused on the menu
+	.equ	SIGN_TILE, 0x590	| 22 tiles below the hscroll table ($b800), unused on the menu
 	.equ	SIGN_VRAM, SIGN_TILE*32
-	.equ	SIGN_X,   0x80+160-36	| sprite coordinates (+$80), centred over the 2P Carbuncle
+	.equ	SIGN_X,   0x80+160-44	| sprite coordinates (+$80), centred over the 2P Carbuncle
 	.equ	SIGN_Y,   0x80+45	| capitals on y 49-56: title ends at 38, ears start at 66
 menu_input:
 	move.b	PADS1,d1
@@ -1258,16 +1258,16 @@ link_menu:
 8:	clr.b	6(a1)
 9:	rts
 
-| d0 = state + 1: its 18 tiles to VRAM at SIGN_TILE
+| d0 = state + 1: its 22 tiles to VRAM at SIGN_TILE
 sign_load:
 	movem.l	d0-d1/a2,-(sp)
-	lea	sign_tiles-18*32,a2
-	mulu	#18*32,d0
+	lea	sign_tiles-22*32,a2
+	mulu	#22*32,d0
 	adda.l	d0,a2
 	move.w	sr,-(sp)
 	ori.w	#0x700,sr
 	move.l	#0x40000000+((SIGN_VRAM&0x3fff)<<16)+(SIGN_VRAM>>14),0xc00004	| VRAM write
-	move.w	#18*8-1,d1
+	move.w	#22*8-1,d1
 1:	move.l	(a2)+,0xc00000
 	dbra	d1,1b
 	move.w	(sp)+,sr
@@ -1388,12 +1388,12 @@ vs_pick:
 
 
 | sprite list for group $78 entry 0 (the arcade's 1P join sign, unused on MD):
-| count, then y, size, attribute (palette 2, tile), x: 4x2, 4x2, 1x2 = 72 x 16
+| count, then y, size, attribute (palette 2, tile), x: 4x2, 4x2, 3x2 = 88 x 16
 	.even
 link_sign:
 	.word	3
 	.word	0, 0x0d00, 0x4000+SIGN_TILE, 0
 	.word	0, 0x0d00, 0x4000+SIGN_TILE+8, 32
-	.word	0, 0x0100, 0x4000+SIGN_TILE+16, 64
+	.word	0, 0x0900, 0x4000+SIGN_TILE+16, 64
 sign_tiles:
 	.incbin	"sign.bin"

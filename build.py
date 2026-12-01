@@ -153,11 +153,10 @@ def hooks(syms):
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
 
-# Sign over the 2P Carbuncle on the mode menu (link_sign in link.s): one line of 72 x 16
+# Sign over the 2P Carbuncle on the mode menu (link_sign in link.s): one line of 88 x 16
 # pixels per state (the gap between the menu title and the Carbuncles' ears is 27 pixels),
-# white (15) outlined with 1, as the arcade's join sign; Spleen 6x12 (puyopuy2e font/, BSD
-# 2-clause), capitals on glyph rows 1-8. Tiles in the order of the sign's sprite list: two
-# 4x2 sprites then a 1x2, each column-major.
+# in the MD's own 8x8 text font (white 15, its own edge 1). Tiles in the order of the sign's
+# sprite list: two 4x2 sprites then a 3x2, each column-major.
 # One state per text and player count 2-4 (both consoles' pads), in link_menu's order.
 SIGN_TEXT = ("^ %dP LINK", "%dP WAITING", "%dP READY!")
 # '^' in SIGN_TEXT: the mode menu's own right arrow (MD stream 0xfbf8f) turned
@@ -183,35 +182,56 @@ def _menu_arrow():
 
 
 UP_ARROW = _menu_arrow()
+# The MD's text font: LZ stream 0x83438 of the MD ROM, '0'-'9' at tile 128, 'A'-'Z' at 138.
+# It has no '!': this one is drawn from its ':' and 'I' strokes.
+FONT_STREAM = 0x83438
+BANG = ("..ff1...", "..ff1...", "..ff1...", "..ff1...", "..111...", "..ff1...", "..111...", "........")
 
 
-def line_image(text):
-    """72 x 16 pixels of one sign line, colour 15 outlined with 1."""
-    sys.path.insert(0, os.path.join(PUYOPUY2E, 'tools'))
-    import font
-    glyphs = font.load_bdf(os.path.join(PUYOPUY2E, 'font', 'spleen-6x12.bdf'))
-    img = [[0] * 72 for _ in range(16)]
-    x = (72 - sum(12 if ch == '^' else 6 for ch in text)) // 2
-    y0 = 3                                    # capitals on rows 4-11
+def lz_unpack(p, a):
+    """Compile LZ (MD 0x1cc4 = C2 0x1e72, as puyopuy2e tools/lz.py): 0 ends; 1-0x7f literals;
+    0x80|k, b: k+3 bytes from the 256-byte ring at pos-b-1."""
+    ring, pos, out = bytearray(256), 0, bytearray()
+    while p[a]:
+        n = p[a]; a += 1
+        if n < 0x80:
+            for c in p[a:a + n]:
+                out.append(c); ring[pos] = c; pos = (pos + 1) & 255
+            a += n
+        else:
+            src = (pos - p[a] - 1) & 255; a += 1
+            for _ in range((n & 0x7f) + 3):
+                c = ring[src]; out.append(c); ring[pos] = c; pos = (pos + 1) & 255; src = (src + 1) & 255
+    return bytes(out)
+
+
+def md_font(md):
+    d = lz_unpack(md, FONT_STREAM)
+    def glyph(t):
+        return [[d[t * 32 + y * 4 + x // 2] >> (4 if x % 2 == 0 else 0) & 15 for x in range(8)] for y in range(8)]
+    g = {chr(48 + i): glyph(128 + i) for i in range(10)}
+    g.update({chr(65 + i): glyph(138 + i) for i in range(26)})
+    g[' '] = [[0] * 8 for _ in range(8)]
+    g['!'] = [[{'f': 15, '1': 1, '.': 0}[c] for c in r] for r in BANG]
+    return g
+
+
+def line_image(font, text, w=88):
+    """w x 16 pixels of one line, glyph rows 4-11, centred."""
+    img = [[0] * w for _ in range(16)]
+    x = (w - sum(12 if ch == '^' else 8 for ch in text)) // 2
+    assert x >= 0, 'text wider than the line: ' + text
     for ch in text:
         if ch == '^':
             for y, row in enumerate(UP_ARROW):
                 for dx, v in enumerate(row):
                     if v != '.':
-                        img[y0 + 1 + y][x + dx] = 15 if v == '2' else 1   # level with the capitals
+                        img[4 + y][x + dx] = 15 if v == '2' else 1
             x += 12
             continue
-        for y, row in enumerate(glyphs[ord(ch)]):
-            for dx in range(6):
-                if row >> (7 - dx) & 1:
-                    img[y0 + y][x + dx] = 15
-        x += 6
-    lit = [[v == 15 for v in row] for row in img]
-    for y in range(16):
-        for x in range(72):
-            if not lit[y][x] and any(lit[yy][xx] for yy in range(max(0, y - 1), min(16, y + 2))
-                                     for xx in range(max(0, x - 1), min(72, x + 2))):
-                img[y][x] = 1
+        for y, row in enumerate(font[ch]):
+            img[4 + y][x:x + 8] = row
+        x += 8
     return img
 
 
@@ -220,20 +240,20 @@ def tile(img, tx, ty):
                     for r in (row[tx * 8:tx * 8 + 8] for row in img[ty * 8:ty * 8 + 8]))
 
 
-def sign_tiles():
+def sign_tiles(font):
     out = bytearray()
     for text in (t % n for t in SIGN_TEXT for n in (2, 3, 4)):
-        img = line_image(text)
-        for sx, w in ((0, 4), (4, 4), (8, 1)):
+        img = line_image(font, text)
+        for sx, w in ((0, 4), (4, 4), (8, 3)):
             for tx in range(sx, sx + w):
                 for ty in range(2):
                     out += tile(img, tx, ty)
     return bytes(out)
 
 
-def lost_tiles():
+def lost_tiles(font):
     """LINK LOST for lost_screen at twice the size: 18 x 4 tiles, row by row."""
-    img = [[v for v in row for _ in (0, 1)] for row in line_image('LINK LOST') for _ in (0, 1)]
+    img = [[v for v in row for _ in (0, 1)] for row in line_image(font, 'LINK LOST', 72) for _ in (0, 1)]
     return b''.join(tile(img, tx, ty) for ty in range(4) for tx in range(18))
 
 
@@ -255,11 +275,12 @@ def run_tool(tool, args, cwd):
     return r.stdout
 
 
-def assemble(src):
+def assemble(src, md):
+    font = md_font(md)
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(src, os.path.join(tmp, 'link.s'))
-        open(os.path.join(tmp, 'sign.bin'), 'wb').write(sign_tiles())
-        open(os.path.join(tmp, 'lost.bin'), 'wb').write(lost_tiles())
+        open(os.path.join(tmp, 'sign.bin'), 'wb').write(sign_tiles(font))
+        open(os.path.join(tmp, 'lost.bin'), 'wb').write(lost_tiles(font))
         syms = []
         for name, addr in C2_SYMS.items():
             syms += ['--defsym', '%s=0x%x' % (name, c2(addr))]
@@ -332,7 +353,7 @@ def md_checksum(rom):
 
 def build(md, prog, src=os.path.join(HERE, 'src', 'link.s')):
     rom = bytearray(md)
-    code, syms = assemble(src)
+    code, syms = assemble(src, md)
     assert len(code) <= C2_BASE - BASE, 'link code overlaps the arcade blocks'
     blocks = c2_blocks(prog, syms)
     end = C2_BASE + len(blocks)
