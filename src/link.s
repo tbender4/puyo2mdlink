@@ -865,14 +865,28 @@ send_4c_slave:
 | dropped (unplug, the other console reset or switched off). The same when the
 | other console has not been in linked 4P for 8 s (status bit 1, sent in every
 | packet header): it never joined or left. lost_screen then restarts the console.
+| It also keeps status bits 3 and 5 for the pause gates (below).
 	.equ	L_ALONE,  0xffa7d0	| word: frames in linked 4P without the other console
 	.equ	ST_LOCAL, 0xffa513	| status byte this console sends
 	.equ	ST_PEER,  0xffa517	| the other console's
 lost_check:
-	bclr	#1,ST_LOCAL
+	move.b	ST_PEER,L_PPREV		| for the pause gates next frame
+	move.b	ST_LOCAL,d1
+	andi.b	#0xd5,ST_LOCAL		| bits 1, 3, 5: linked, paused, may pause
 	cmpi.b	#4,0xffa142
-	bne	6f
+	bne	7f
 	bset	#1,ST_LOCAL
+	cmpi.b	#8,0xffa025		| the MD's pause ($ff running)
+	bne	3f
+	bset	#3,ST_LOCAL
+3:	tst.b	0xffa026
+	beq	7f
+	bset	#5,ST_LOCAL
+7:	cmp.b	ST_LOCAL,d1
+	beq	4f
+	bset	#7,REQFLAGS		| changed: send it now, not at the next heartbeat
+4:	cmpi.b	#4,0xffa142
+	bne	6f
 	tst.b	LINKFLAG
 	bpl	lost_screen
 	btst	#1,ST_PEER
@@ -945,13 +959,65 @@ lost_tiles:
 	.incbin	"lost.bin"
 	.even
 
-| MD $500 (tst.b $ffa026, pause allowed; a beq follows): no pause in linked
-| 4P, like the arcade; one paused console would leave the other playing.
+| Linked 4P pauses both consoles, through the status byte both send in every
+| packet header (no message: the arcade's top-out bits live in the mailbox byte
+| during a round): bit 3 = paused, bit 5 = may pause ($ffa026), kept by
+| lost_check. A console pauses with the MD's own pause when the other one starts
+| a pause, and unpauses when it ends one; Start on a present pad pauses only if
+| the other console may pause too (a knockout ends that on its console), and
+| unpauses from either console. A console paused alone (the other one could no
+| longer follow) unpauses itself. L_PPREV = the other console's status last frame.
+	.equ	L_PPREV,  0xffa7d2
+| MD $500 (tst.b $ffa026, then beq: not now), running: d0 / d1 free. Returns
+| the flags for that beq: Z no pause, NE the MD's own Start check.
 pause_gate:
-	cmpi.b	#4,0xffa142
-	beq	1f			| Z set: not allowed
 	tst.b	0xffa026
-1:	rts
+	beq	9f
+	cmpi.b	#4,0xffa142
+	bne	9f
+	btst	#3,ST_PEER
+	beq	1f
+	btst	#3,L_PPREV
+	beq	2f			| the other console just paused
+1:	btst	#5,ST_PEER
+	beq	9f			| it may not pause: neither may we (Z)
+	bsr	start_pressed
+	beq	9f
+2:	addq.l	#4,sp
+	moveq	#0,d1			| a027: pad 1 (linked unpause ignores it)
+	jmp	0x53a			| the MD's pause
+9:	rts
+
+| MD $58c (tst.b $ffa026, then beq: unpause), paused. Flags as pause_gate's:
+| Z unpause, NE the MD's own Start check.
+unpause_gate:
+	tst.b	0xffa026
+	beq	9b			| the MD forces the unpause
+	cmpi.b	#4,0xffa142
+	bne	9b
+	btst	#3,ST_PEER
+	bne	1f
+	btst	#3,L_PPREV
+	bne	2f			| the other console just unpaused
+	btst	#5,ST_PEER
+	beq	2f			| it cannot follow this pause (a knockout there)
+1:	bsr	start_pressed
+	bne	2f
+	addq.l	#4,sp
+	jmp	0x5ec			| stay paused (the MD's sign blink)
+2:	addq.l	#4,sp
+	jmp	0x5b8			| the MD's unpause
+
+| NE: Start on a present pad of this console
+start_pressed:
+	btst	#0,0xffa13f
+	beq	1f
+	btst	#7,PADS1
+	bne	2f
+1:	btst	#1,0xffa13f
+	beq	2f
+	btst	#7,PADS2
+2:	rts
 
 | Mode menu, linked: on the 2P Carbuncle, Up/Down toggles LINK; a sign over it
 | (link_sign) shows (up arrow) nP LINK, then nP WAITING or nP READY! as the

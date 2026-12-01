@@ -141,7 +141,8 @@ def hooks(syms):
         (0x2c71a, bytes.fromhex('0002c776'), struct.pack('>I', syms['link_sign'])),  # sprite group $78 entry 0
         (0x24fc6, bytes.fromhex('123900fff071'), jmp(syms['rule_input'])),  # rule select input
         (0xba94, bytes.fromhex('103900fff071'), jmp(syms['match_end_input'])),  # match end countdown
-        (0x500, bytes.fromhex('4a3900ffa026'), jsr(syms['pause_gate'])),  # no pause in linked 4P
+        (0x500, bytes.fromhex('4a3900ffa026'), jsr(syms['pause_gate'])),  # linked 4P: pause both
+        (0x58c, bytes.fromhex('4a3900ffa026'), jsr(syms['unpause_gate'])),  # linked 4P: unpause both
         (0x16430, bytes.fromhex('00016a20'), struct.pack('>I', syms['rule_hook'])),  # script: rule select result
         (0x4ad2, bytes.fromhex('45fa011a6100011e'), jmp(syms['round_hook']) + bytes.fromhex('4e71')),
         (0x4ae4, bytes.fromhex('74040c39000500ff480e'), jmp(syms['handicap_hook']) + bytes.fromhex('4e714e71')),
