@@ -353,6 +353,7 @@ link_up:
 	clr.w	L_STALL
 	move.b	#ST_LINK,L_STATE
 	move.b	d0,LINKFLAG
+	move.b	d0,L_ELECT
 	tst.b	L_PHASE
 	beq	start_byte		| master: first header byte
 	rts
@@ -895,18 +896,20 @@ pause_gate:
 
 | Mode menu, linked: on the 2P Carbuncle, Up/Down toggles LINK; a sign over it
 | (link_sign) shows (up arrow) 4P LINK, then 4P WAITING or 4P READY! as the
-| other console is ready (on 2P with LINK: slot 5 $15, else $35). A starts
-| a linked game only when both are ready: that console sends $25 and becomes
-| master, the other confirms as if A had been pressed and becomes slave.
+| other console is ready (slot 5: $15 ready, $35 not). Only the power-on master
+| starts (A on either console; the slave asks with $55): it sends $25 and starts
+| when the slave accepts ($45, confirming itself) and not if it refuses ($65),
+| so starts never cross and neither console starts alone.
 | menu_input replaces the menu task's pad read (MD $1dab4, a0 = menu task,
 | cursor $26(a0)); vs_gate replaces the script's fade call after the menu.
 	.equ	RXSLOT5,  0xffa7aa
 	.equ	L_VSMODE, 0xffa57b	| vs_gate's decision: nonzero = linked
 	.equ	L_WANT,   0xffa57c	| LINK toggled on
 	.equ	L_SIGNST, 0xffa57d	| sign state loaded in VRAM, +1 (0 none)
-	.equ	L_GO,     0xffa57e	| $81 / $82 once a linked start is agreed
+	.equ	L_GO,     0xffa57e	| 1 master waiting for the answer, $81 / $82 agreed
 	.equ	L_SENT,   0xffa57f	| last ready state sent ($15 / $35)
 	.equ	L_SIGNTCB, 0xffa55c	| the sign's task (free in C2 and MD)
+	.equ	L_ELECT,  0xffa7c8	| power-on election role $81 / $82 ($ffa7c8-$ffa7d5 free in C2 and MD)
 	.equ	MD_YIELD, 0x8aec
 	.equ	VS_LOCAL, 0x163e0	| MD's own 2P VS script
 	.equ	VS_LINKED, 0x163a8	| MD's unused 4P start
@@ -917,7 +920,9 @@ pause_gate:
 menu_input:
 	move.b	PADS1,d1
 	move.b	PADS2,d2
+	movem.l	d3-d4,-(sp)
 	bsr	link_menu
+	movem.l	(sp)+,d3-d4
 	jmp	0x1dac0			| the MD menu goes on with d1 / d2
 
 link_menu:
@@ -959,32 +964,77 @@ link_menu:
 	moveq	#0x15,d0
 3:	cmp.b	L_SENT,d0
 	beq	4f
-	btst	#2,REQFLAGS
+	cmpi.b	#0x15,d0		| a request ($55) already says ready: keep it
+	bne	15f
+	cmpi.b	#0x55,L_SENT
+	beq	4f
+15:	btst	#2,REQFLAGS
 	bne	4f
 	move.b	d0,MSG
 	bset	#2,REQFLAGS
 	move.b	d0,L_SENT
-4:	tst.b	d3
-	beq	6f
-	cmpi.b	#0x25,RXSLOT5		| the other console started: confirm here
+4:	move.b	RXSLOT5,d4		| d4 = the other console's latest menu message
+	cmpi.b	#0x82,L_ELECT
+	beq	20f
+| power-on master: the only one that starts (no crossed starts)
+	cmpi.b	#1,L_GO
 	bne	5f
+	cmpi.b	#0x45,d4		| waiting for the slave's answer
+	bne	12f
 	clr.b	RXSLOT5
-	move.b	#0x82,L_GO
+	move.b	#0x81,L_GO		| accepted: confirm here too
 	ori.b	#0x10,d1
 	bra	6f
-5:	move.b	d1,d0
+12:	cmpi.b	#0x65,d4		| refused, or no longer ready
+	beq	13f
+	cmpi.b	#0x35,d4
+	bne	7f
+13:	clr.b	L_GO
+	bra	7f
+5:	tst.b	d3
+	beq	6f
+	cmpi.b	#0x55,d4		| the slave pressed A
+	beq	14f
+	move.b	d1,d0
 	or.b	d2,d0
 	andi.b	#0xf0,d0		| A, B, C, Start
 	beq	6f
-	cmpi.b	#0x15,RXSLOT5
+	cmpi.b	#0x15,d4
 	bne	7f			| not both ready: no start yet
+14:	btst	#2,REQFLAGS
+	bne	7f
+	move.b	#0x25,MSG		| start? the slave answers $45 or $65
+	bset	#2,REQFLAGS
+	move.b	#1,L_GO
+	bra	7f
+| power-on slave: asks the master, answers its start
+20:	cmpi.b	#0x25,d4
+	bne	22f
 	btst	#2,REQFLAGS
 	bne	7f
-	move.b	#0x25,MSG
+	moveq	#0x65,d0		| not ready: refuse
+	tst.b	d3
+	beq	21f
+	moveq	#0x45,d0
+	move.b	#0x82,L_GO		| accept and confirm here
+	ori.b	#0x10,d1
+21:	move.b	d0,MSG
 	bset	#2,REQFLAGS
-	move.b	#0x81,L_GO
+	move.b	d0,L_SENT
+	clr.b	RXSLOT5
 	bra	6f
-7:	andi.b	#0x0f,d1
+22:	tst.b	d3
+	beq	6f
+	move.b	d1,d0
+	or.b	d2,d0
+	andi.b	#0xf0,d0
+	beq	6f
+	btst	#2,REQFLAGS		| A: ask the master to start
+	bne	7f
+	move.b	#0x55,MSG
+	bset	#2,REQFLAGS
+	move.b	#0x55,L_SENT
+7:	andi.b	#0x0f,d1		| no button reaches the menu until both agreed
 	andi.b	#0x0f,d2
 6:	moveq	#0,d0			| the sign: hidden off 2P or without the link
 	tst.b	LINKFLAG
@@ -994,8 +1044,11 @@ link_menu:
 	tst.b	L_WANT
 	beq	10f
 	moveq	#1,d0
-	cmpi.b	#0x15,RXSLOT5
-	bne	10f
+	move.b	RXSLOT5,d4
+	cmpi.b	#0x35,d4		| anything but "not ready" from the other console
+	beq	10f
+	tst.b	d4
+	beq	10f
 	moveq	#2,d0
 10:	addq.b	#1,d0
 	cmp.b	L_SIGNST,d0
@@ -1035,9 +1088,8 @@ vs_gate:
 	bne	9f
 	tst.b	LINKFLAG
 	bpl	9f
-	move.b	L_GO,d0
-	beq	9f
-	move.b	d0,LINKFLAG
+	tst.b	L_GO
+	bpl	9f			| $81 / $82: agreed (roles stay as elected)
 	st	L_VSMODE
 	clr.b	RXSLOT5
 9:	clr.b	L_GO
