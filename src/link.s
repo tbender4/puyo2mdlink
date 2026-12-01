@@ -521,6 +521,21 @@ vs_script:
 	.word	5
 	.long	vs_pick
 
+| MD $653a, the centre-panel Carbuncle's start: d0 = its position table index
+| * 8. As C2 $7f02-$7f20 (the MD port dropped the 4P case): 3P / 4P use entry 3,
+| on the bar above the 3P / 4P mini fields instead of on their floor.
+carby_pos:
+	moveq	#0,d0
+	move.b	0xffa130,d0
+	andi.b	#3,d0
+	cmpi.b	#1,d0
+	bne	1f
+	cmpi.b	#2,0xffa142
+	beq	1f
+	moveq	#3,d0
+1:	lsl.b	#3,d0
+	rts
+
 | MD $4ae4 (moveq #4,d2; cmpi.b #5,$ff480e): C2 $6358-$637c in linked 4P
 | starts the arcade task that sends the master's piece table and level to
 | the slave ($64b2); the slave returns without generating its own table.
@@ -540,11 +555,15 @@ handicap_hook:
 
 | MD $4ad2 (lea $4bee(pc),a2; bsr $4bf6), entry of the round's colour setup:
 | C2 $6338 first resets the peer's slot 8 message, so last round's $78 cannot
-| start this round.
+| start this round. The MD has no script hold to keep the consoles in step here,
+| so the other console's level select may already have sent this round's $28
+| (its levels, for the 3P / 4P curry icons): that one stays.
 round_hook:
+	cmpi.b	#0x28,0xffa7b0
+	beq	1f
 	clr.b	0xffa7b0
 	move.b	#0x22,0xffa7b1
-	lea	0x4bee,a2
+1:	lea	0x4bee,a2
 	jsr	0x4bf6
 	jmp	0x4ada
 

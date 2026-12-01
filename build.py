@@ -150,6 +150,7 @@ def hooks(syms):
         (0x16e4e, bytes.fromhex('13fc000400ff'), jmp(syms['link_count'])),  # 4P start: players from both consoles' pads
         (0x15e94, bytes.fromhex('0839000000ffa13f'), jmp(syms['join_check']) + bytes.fromhex('4e71')),  # 1P join-in check: pull-in
         (0x166c0, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # join-in script's goto 2P VS
+        (0x653a, bytes.fromhex('7000103900ffa13002000003e708'), jsr(syms['carby_pos']) + bytes.fromhex('4e71') * 4),  # Carbuncle on the 4P bar
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
 
