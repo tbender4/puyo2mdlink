@@ -184,41 +184,56 @@ def _menu_arrow():
 UP_ARROW = _menu_arrow()
 
 
-def sign_tiles():
+def line_image(text):
+    """72 x 16 pixels of one sign line, colour 15 outlined with 1."""
     sys.path.insert(0, os.path.join(PUYOPUY2E, 'tools'))
     import font
     glyphs = font.load_bdf(os.path.join(PUYOPUY2E, 'font', 'spleen-6x12.bdf'))
+    img = [[0] * 72 for _ in range(16)]
+    x = (72 - sum(12 if ch == '^' else 6 for ch in text)) // 2
+    y0 = 3                                    # capitals on rows 4-11
+    for ch in text:
+        if ch == '^':
+            for y, row in enumerate(UP_ARROW):
+                for dx, v in enumerate(row):
+                    if v != '.':
+                        img[y0 + 1 + y][x + dx] = 15 if v == '2' else 1   # level with the capitals
+            x += 12
+            continue
+        for y, row in enumerate(glyphs[ord(ch)]):
+            for dx in range(6):
+                if row >> (7 - dx) & 1:
+                    img[y0 + y][x + dx] = 15
+        x += 6
+    lit = [[v == 15 for v in row] for row in img]
+    for y in range(16):
+        for x in range(72):
+            if not lit[y][x] and any(lit[yy][xx] for yy in range(max(0, y - 1), min(16, y + 2))
+                                     for xx in range(max(0, x - 1), min(72, x + 2))):
+                img[y][x] = 1
+    return img
+
+
+def tile(img, tx, ty):
+    return b''.join(bytes(r[i] << 4 | r[i + 1] for i in range(0, 8, 2))
+                    for r in (row[tx * 8:tx * 8 + 8] for row in img[ty * 8:ty * 8 + 8]))
+
+
+def sign_tiles():
     out = bytearray()
     for text in (t % n for t in SIGN_TEXT for n in (2, 3, 4)):
-        img = [[0] * 72 for _ in range(16)]
-        x = (72 - sum(12 if ch == '^' else 6 for ch in text)) // 2
-        y0 = 3                                    # capitals on rows 4-11
-        for ch in text:
-            if ch == '^':
-                for y, row in enumerate(UP_ARROW):
-                    for dx, v in enumerate(row):
-                        if v != '.':
-                            img[y0 + 1 + y][x + dx] = 15 if v == '2' else 1   # level with the capitals
-                x += 12
-                continue
-            for y, row in enumerate(glyphs[ord(ch)]):
-                for dx in range(6):
-                    if row >> (7 - dx) & 1:
-                        img[y0 + y][x + dx] = 15
-            x += 6
-        lit = [[v == 15 for v in row] for row in img]
-        for y in range(16):
-            for x in range(72):
-                if not lit[y][x] and any(lit[yy][xx] for yy in range(max(0, y - 1), min(16, y + 2))
-                                         for xx in range(max(0, x - 1), min(72, x + 2))):
-                    img[y][x] = 1
+        img = line_image(text)
         for sx, w in ((0, 4), (4, 4), (8, 1)):
             for tx in range(sx, sx + w):
                 for ty in range(2):
-                    for y in range(8):
-                        r = img[ty * 8 + y][tx * 8:tx * 8 + 8]
-                        out += bytes(r[i] << 4 | r[i + 1] for i in range(0, 8, 2))
+                    out += tile(img, tx, ty)
     return bytes(out)
+
+
+def lost_tiles():
+    """LINK LOST for lost_screen at twice the size: 18 x 4 tiles, row by row."""
+    img = [[v for v in row for _ in (0, 1)] for row in line_image('LINK LOST') for _ in (0, 1)]
+    return b''.join(tile(img, tx, ty) for ty in range(4) for tx in range(18))
 
 
 def run_tool(tool, args, cwd):
@@ -243,6 +258,7 @@ def assemble(src):
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(src, os.path.join(tmp, 'link.s'))
         open(os.path.join(tmp, 'sign.bin'), 'wb').write(sign_tiles())
+        open(os.path.join(tmp, 'lost.bin'), 'wb').write(lost_tiles())
         syms = []
         for name, addr in C2_SYMS.items():
             syms += ['--defsym', '%s=0x%x' % (name, c2(addr))]

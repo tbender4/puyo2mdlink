@@ -187,7 +187,6 @@ link_init:
 	clr.b	L_LOCK
 	clr.b	L_DROP
 	clr.w	LINKFLAG		| also after a soft reset (RAM kept)
-	clr.b	L_LOST
 	clr.b	L_LEAVE
 	clr.l	L_SIGNTCB		| a soft reset on the mode menu leaves it stale
 	move.w	#QUIET,d0		| a peer still linked to our old self must time out
@@ -863,35 +862,87 @@ send_4c_slave:
 2:	rts
 
 | Linked 4P only starts with the link up, so 4P with the link down means it
-| dropped (unplug, the other console reset or switched off). Show LINK LOST
-| for 2 s, then restart through the reset entry (RAM cleared, link re-elected).
-	.equ	L_LOST,   0xffa575	| frames left before the restart
+| dropped (unplug, the other console reset or switched off). The same when the
+| other console has not been in linked 4P for 8 s (status bit 1, sent in every
+| packet header): it never joined or left. lost_screen then restarts the console.
+	.equ	L_ALONE,  0xffa7d0	| word: frames in linked 4P without the other console
+	.equ	ST_LOCAL, 0xffa513	| status byte this console sends
+	.equ	ST_PEER,  0xffa517	| the other console's
 lost_check:
-	tst.b	L_LOST
-	bne	2f
+	bclr	#1,ST_LOCAL
 	cmpi.b	#4,0xffa142
-	bne	1f
+	bne	6f
+	bset	#1,ST_LOCAL
 	tst.b	LINKFLAG
-	bmi	1f
-	move.b	#120,L_LOST
-	movem.l	d0-d7/a0-a6,-(sp)
-	lea	lost_text,a2
-	move.w	#0xc000,d2
-	jsr	0x1476			| MD text: [row][col] text $ff
-	movem.l	(sp)+,d0-d7/a0-a6
-1:	rts
-2:	subq.b	#1,L_LOST
-	bne	1b
+	bpl	lost_screen
+	btst	#1,ST_PEER
+	bne	6f
+	addq.w	#1,L_ALONE
+	cmpi.w	#8*60,L_ALONE
+	bcc	lost_screen
+	rts
+6:	clr.w	L_ALONE
+	rts
+
+| LINK LOST on a screen of its own (any game screen may lack a font): VRAM
+| cleared, the text from lost.bin at tile 1, 2 s, then the reset entry (a soft
+| reset: the boot skips the RAM clear; link re-elected). Interrupts stay off;
+| the sound driver keeps playing until the reset.
+lost_screen:
 	move.w	#0x2700,sr
 	move.w	#0x0202,0xffa142	| a soft reset keeps RAM: leave 4P first
 	bsr	opts_restore
+	lea	0xc00000,a0
+	lea	4(a0),a1
+1:	move.w	(a1),d0			| also drops a half-written VDP command
+	btst	#1,d0			| DMA running
+	bne	1b
+	lea	lost_regs,a2
+	moveq	#(lost_regs_end-lost_regs)/2-1,d1
+2:	move.w	(a2)+,(a1)
+	dbra	d1,2b
+	moveq	#0,d0
+	move.l	#0x40000000,(a1)	| all of VRAM
+	move.w	#0x7fff,d1
+3:	move.w	d0,(a0)
+	dbra	d1,3b
+	move.l	#0x40000010,(a1)	| VSRAM: no scroll
+	move.l	d0,(a0)
+	move.l	#0xc0000000,(a1)	| palette 0: black, outline, white text
+	move.l	#0x00000222,(a0)
+	move.l	#0xc01e0000,(a1)
+	move.w	#0x0eee,(a0)
+	move.l	#0x40200000,(a1)	| tile 1
+	lea	lost_tiles,a2
+	move.w	#72*8-1,d1
+4:	move.l	(a2)+,(a0)
+	dbra	d1,4b
+	moveq	#1,d0			| tile
+	move.l	#0x46160003,d3		| plane A ($c000) row 12, column 11: 18 x 4, centred
+	moveq	#4-1,d4
+9:	move.l	d3,(a1)
+	moveq	#18-1,d2
+6:	move.w	d0,(a0)
+	addq.w	#1,d0
+	dbra	d2,6b
+	addi.l	#0x00800000,d3		| next row (64 cells)
+	dbra	d4,9b
+	move.w	#0x8144,(a1)		| display on
+	move.w	#120-1,d1
+7:	btst	#3,1(a1)		| wait for the end of a VBlank, then the next
+	bne	7b
+8:	btst	#3,1(a1)
+	beq	8b
+	dbra	d1,7b
 	movea.l	0.w,sp
 	jmp	0x200
 
-lost_text:
-	.byte	7, 10
-	.ascii	"LINK LOST"
-	.byte	0xff
+lost_regs:
+	.word	0x8004, 0x8104, 0x8230, 0x8407, 0x8578, 0x8700, 0x8b00, 0x8c81
+	.word	0x8d3d, 0x8f02, 0x9001, 0x9100, 0x9200
+lost_regs_end:
+lost_tiles:
+	.incbin	"lost.bin"
 	.even
 
 | MD $500 (tst.b $ffa026, pause allowed; a beq follows): no pause in linked
