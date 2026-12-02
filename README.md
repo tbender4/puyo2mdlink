@@ -61,14 +61,14 @@ This was developed with a console-friendly experience in mind.
 
 ### Match rules
 
-- Linked games use the master's GAME OPTION settings, like local 2P VS
-  - SENSYU (the default): first to N round wins, with the "N SET MATCH" banner
+- Linked games use the master console's GAME OPTION settings, like local 2P VS
+  - SENSYU (the default): 2P BATTLE COUNT 3 means first to 2 round for *any* player wins
   - POINT: each round ranks the players (10, 6, 3, 0 points); the most points wins
 - Rematch or game over is decided once, by the master, for both consoles
 
 ### Connection Failures
 
-- LINK LIST is shown when a cable is pulled, a console is reset, or the other console fails to join
+- LINK LOST is shown when a cable is pulled, a console is reset, or the other console fails to join
 - The console then restarts
 
 ## In-Game Screenshots
