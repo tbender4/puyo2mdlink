@@ -16,6 +16,8 @@ import argparse, io, json, os, shlex, shutil, struct, subprocess, sys, tempfile,
 HERE = os.path.dirname(os.path.abspath(__file__))
 MD_ROM = os.path.join(HERE, 'Puyo Puyo 2 (Japan) (v1.1).md')    # the user's ROMs, next to this script
 ARCADE_ZIP = os.path.join(HERE, 'puyopuy2.zip')
+MD_CRC = 0x25b7b2aa
+CHIPS = (('epr-17241.ic32', 0x1cad1149), ('epr-17240.ic31', 0xbeecf96d))   # arcade program, even/odd bytes
 BASE = 0x120000            # link code; puyopuy2e uses 0x110000-0x118000
 C2_BASE = 0x124000         # copied arcade blocks
 ENTRY = {name: BASE + 4 * i for i, name in enumerate(
@@ -320,9 +322,9 @@ def assemble(src=os.path.join(HERE, 'src', 'link.s')):
 
 def arcade_program(path):
     z = zipfile.ZipFile(path)
-    even, odd = z.read('epr-17241.ic32'), z.read('epr-17240.ic31')
+    even, odd = (z.read(name) for name, _ in CHIPS)
     # the MAME set's CRCs: every C2 address and patch here assumes exactly these ROMs
-    assert (zlib.crc32(even), zlib.crc32(odd)) == (0x1cad1149, 0xbeecf96d), 'not the puyopuy2 program ROMs'
+    assert (zlib.crc32(even), zlib.crc32(odd)) == tuple(crc for _, crc in CHIPS), 'not the puyopuy2 program ROMs'
     prog = bytearray(len(even) * 2)
     prog[0::2], prog[1::2] = even, odd
     return prog
@@ -390,7 +392,7 @@ def link_code(md):
 
 
 def build(md, prog):
-    assert zlib.crc32(md) == 0x25b7b2aa, 'not Puyo Puyo 2 (Japan) (v1.1)'
+    assert zlib.crc32(md) == MD_CRC, 'not Puyo Puyo 2 (Japan) (v1.1)'
     rom = bytearray(md)
     code, syms = link_code(md)
     assert len(code) <= C2_BASE - BASE, 'link code overlaps the arcade blocks'

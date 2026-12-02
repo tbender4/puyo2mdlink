@@ -1,0 +1,117 @@
+name: Build and Publish Patch
+
+# SECURITY: Never add pull_request or pull_request_target triggers while using a
+# self-hosted runner on a public repository. Only trusted pushes to master and manual
+# workflow_dispatch runs execute on the VPS.
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - 'README*.md'
+      - 'STATUS.md'
+      - 'docs/**'
+      - 'screenshots/**'
+      - 'tests/**'
+      - 'bizhawk/**'
+      - 'mame/**'
+      - '.gitignore'
+      - '.github/**'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (leave empty for rYYYYMMDD-HHMMSS-<sha>)'
+        default: ''
+      draft:
+        description: 'Publish as draft release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Set repo variable ROM_DIR (holding "Puyo Puyo 2 (Japan) (v1.1).md" and puyopuy2.zip) to enable
+    if: vars.ROM_DIR != ''
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 10
+    env:
+      TOPLINE: ${{ github.event.head_commit.message }}
+      MD: ${{ vars.ROM_DIR }}/Puyo Puyo 2 (Japan) (v1.1).md
+      ARCADE: ${{ vars.ROM_DIR }}/puyopuy2.zip
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Notify Discord (build started)
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python3 tools/discord_notify.py start "build started"
+
+      - name: Tests
+        run: |
+          python3 tests/test_build.py --arcade "$ARCADE"
+          python3 tests/test_bps.py --md "$MD" --arcade "$ARCADE"
+
+      - name: Build patch and check patch.sh
+        run: |
+          set -euo pipefail
+          rm -rf dist && mkdir dist
+          python3 build.py --md "$MD" --arcade "$ARCADE" -o out/link.md --bps dist/puyo2mdlink.bps
+          cp tools/patch.sh tools/patch.ps1 dist/
+          sh dist/patch.sh "$MD" "$ARCADE" dist/puyo2mdlink.bps out/patched.md
+          cmp out/patched.md out/link.md
+
+      - name: Notify Discord (build status)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          STATUS: ${{ job.status }}
+        run: python3 tools/discord_notify.py "$STATUS" "build $STATUS"
+
+      - name: Publish GitHub Release
+        id: publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            COMMIT_TS="$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d-%H%M%S "$GITHUB_SHA")"
+            TAG="r${COMMIT_TS}-${GITHUB_SHA::7}"
+          fi
+          set --
+          if [ "$INPUT_DRAFT" = "true" ]; then
+            set -- --draft
+          fi
+          python3 tools/release.py --dir dist --tag "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "$@"
+
+      - name: Notify Discord (publish status)
+        if: always() && steps.publish.outcome != 'skipped'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          OUTCOME: ${{ steps.publish.outcome }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          RELEASE_URL: ${{ steps.publish.outputs.url }}
+          RELEASE_TITLE: ${{ steps.publish.outputs.title }}
+        run: |
+          if [ "$OUTCOME" != success ]; then
+            python3 tools/discord_notify.py "$OUTCOME" "publish $OUTCOME"
+          else
+            [ "$INPUT_DRAFT" = true ] && verb=draft || verb=published
+            python3 tools/discord_notify.py success "$verb $RELEASE_TITLE" "$RELEASE_URL"
+          fi
