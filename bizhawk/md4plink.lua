@@ -102,6 +102,8 @@ local function frame()
 	end
 end
 
+if MD4PLINK_LIB then return frame end   -- a script that runs its own frame loop calls frame() once per frame
+
 while true do
 	frame()
 	emu.frameadvance()

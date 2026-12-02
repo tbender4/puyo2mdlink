@@ -559,6 +559,31 @@ round_hook:
 	jsr	0x4bf6
 	jmp	0x4ada
 
+| This console's levels for the $28 (C2 level select $5350 / $5422, build.py
+| PATCHES) and the $38 that carries them on. The arcade script holds the level
+| select until the master's settings $26 is out; the MD does not, so a $26 can
+| take the mailbox after the $28: a cursor move would then go out as a $26 and
+| the $38 (C2 $d468) with the $26's argument as the levels.
+	.equ	L_LEVELS, 0xffa7d4
+lv_init:			| d0 = both levels, $28 already in the mailbox
+	move.b	d0,L_LEVELS
+	move.b	d0,MSG+1
+	rts
+lv_move:			| d0 = new level in place, d1 = mask of the other player's
+	and.b	d1,L_LEVELS
+	or.b	d0,L_LEVELS
+	cmpi.b	#0x28,MSG
+	beq	1f
+	btst	#2,REQFLAGS		| another message still waiting: the $38 brings the levels
+	bne	2f
+	move.b	#0x28,MSG
+1:	move.b	L_LEVELS,MSG+1
+2:	rts
+send_38:
+	move.b	#0x38,MSG
+	move.b	L_LEVELS,MSG+1
+	rts
+
 | MD-only rule select: the master's choice counts. Replaces the script's call
 | of MD $16a20 (cursor $ffa05a -> rule $ffa105, board $ffa108) after the rule
 | select screen. The master sends its cursor as message slot 7 (unused by the

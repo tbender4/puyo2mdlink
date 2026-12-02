@@ -67,6 +67,10 @@ PATCHES = [
     # clear a spare driver byte instead (the MD script never waits for this task)
     (0x6548, bytes.fromhex('00ffa571')),
     (0x65b0, bytes.fromhex('00ffa571')),
+    # level select levels kept apart from the mailbox (a later $26 overwrites it), see lv_init
+    (0x5350, ('jsr', 'lv_init', 6)),
+    (0x5422, ('jsr', 'lv_move', 12)),
+    (0xd468, ('jsr', 'send_38', 8)),
 ]
 # Not spliced, by choice: $627e (arcade coin/attract screen). Hooks in link.s instead:
 # $7f0e carby_pos (the next aligned instruction is a pc-indexed table read), $6338
