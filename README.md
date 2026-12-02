@@ -9,8 +9,14 @@ out, but kept much of the code and RAM layout. This project transplants the mode
 
 ![4-player match: console A left, console B right](screenshots/match_4p.png)
 
+**[Demonstration video here](https://www.youtube.com/watch?v=xRJfvGR6QDk)**
+
 > **Status:** works in BizHawk and MAME (two linked instances). Not tried on real consoles yet.
 > Feedback welcome, especially from anyone with two Model 1 consoles.
+
+Download the latest BPS patch and helper scripts (`patch.sh` / `patch.ps1`) from
+[Releases](https://github.com/tbender4/puyo2mdlink/releases). See [Patching](#patching) for the
+ROMs it needs and how to apply it.
 
 ## Features
 
@@ -79,6 +85,34 @@ This was developed with a console-friendly experience in mind.
 
 ![Result](screenshots/result.png)
 
+## Patching
+
+Download `puyo2mdlink.bps`, `patch.sh` and `patch.ps1` from the
+[latest release](https://github.com/tbender4/puyo2mdlink/releases/latest).
+
+Patching the game requires both the original Mega Drive and Arcade C2 ROM files. There is a
+prerequisite of preparing an intermediate `base.bin` made from both ROMs. The structure is
+the Mega Drive `Puyo Puyo 2 (Japan) (v1.1).md` appended with the binary data of `epr-17241.ic32` and
+`epr-17240.ic31` from the arcade `puyopuy2` zip. The patch applies to `base.bin`, not to the Mega
+Drive ROM directly, because the arcade code the link needs is copied out of `base.bin`.
+
+For convenience, `patch.sh` (Linux, macOS) and `patch.ps1` (Windows) make `base.bin` and apply
+the patch in one step (they are also in `tools/` in this repository). Put them, the patch and
+both ROMs in one folder and run:
+
+```sh
+sh patch.sh "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink.bps
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\patch.ps1 "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink.bps
+```
+
+The output is `Puyo Puyo 2 (Japan) (v1.1) [4P Link].md` next to the Mega Drive ROM file.
+
+If you prefer another patching tool, you can still export `base.bin` with either script using the
+switch `--base-only` (`-BaseOnly` in PowerShell). Then apply the `.bps` patch to it.
+
 ## Build From Source
 
 Building requires both the original Mega Drive and Arcade C2 ROM files. A Python script is provided to create the final patched game.
@@ -95,6 +129,10 @@ python3 build.py
 
 The output is `out/puyo2_link.md`. To use ROMs elsewhere or another output name:
 `python3 build.py --md PATH --arcade PATH -o OUT_ROM`.
+
+### Generating the release patch
+For releases, use `--bps` to write the patch described in [Patching](#patching) to
+`out/puyo2mdlink.bps`.
 
 ### A note on the 68000 code
 The link code in `src/link.s` is already assembled into `src/link.bin` and
@@ -145,6 +183,7 @@ Untested so far. Please refer to: [docs/cable.md](docs/cable.md)
 
 ```
 python tests/test_build.py   # copied arcade code relocated, link.bin up to date (needs capstone)
+python tests/test_bps.py     # release patch round trip, no arcade bytes in it
 python tests/test_wire.py    # two consoles on one cable, instruction-interleaved (needs unicorn)
 ```
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build Puyo Puyo 2 (Mega Drive) with the 4-player EXT-port link.
 
-usage: build.py [--md ROM] [--arcade puyopuy2.zip] [-o OUT]
+usage: build.py [--md ROM] [--arcade puyopuy2.zip] [-o OUT] [--bps [PATCH]]
        build.py --assemble   (after editing src/link.s)
 
 The build itself needs only Python: src/link.s is assembled ahead of time into
@@ -11,7 +11,7 @@ binutils: m68k-linux-gnu-as/ld/objcopy/nm on PATH, or on Windows inside WSL.
 The arcade packet layer is copied from the user's arcade program ROM at build
 time, so no Sega code or graphics live in this repo.
 """
-import argparse, json, os, shlex, shutil, struct, subprocess, sys, tempfile, zipfile, zlib
+import argparse, io, json, os, shlex, shutil, struct, subprocess, sys, tempfile, zipfile, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MD_ROM = os.path.join(HERE, 'Puyo Puyo 2 (Japan) (v1.1).md')    # the user's ROMs, next to this script
@@ -390,6 +390,7 @@ def link_code(md):
 
 
 def build(md, prog):
+    assert zlib.crc32(md) == 0x25b7b2aa, 'not Puyo Puyo 2 (Japan) (v1.1)'
     rom = bytearray(md)
     code, syms = link_code(md)
     assert len(code) <= C2_BASE - BASE, 'link code overlaps the arcade blocks'
@@ -410,12 +411,33 @@ def build(md, prog):
     return bytes(rom), syms
 
 
+def bps_patch(md, prog, rom):
+    """BPS from base.bin (MD ROM + epr-17241 + epr-17240, as tools/patch.sh joins them) to rom.
+    Bytes still as the arcade had them are SourceCopy from the chips, so no C2 code is in it;
+    the options text credit_list copies comes from the MD part the same way."""
+    sys.path.insert(0, os.path.join(HERE, 'tools'))
+    import bps
+    half = len(prog) // 2
+    base = md + prog[0::2] + prog[1::2]
+    copies = {at + i: len(md) + (lo + i) // 2 + half * ((lo + i) & 1)
+              for lo, hi, at, _ in layout() for i in range(hi - lo) if rom[at + i] == prog[lo + i]}
+    src, at = struct.unpack_from('>I', md, OPTION_PAGES)[0], struct.unpack_from('>I', rom, OPTION_PAGES)[0]
+    copies.update((at + i, src + i) for i in range(md.index(0xff, src) - src))   # credit_list's MD text
+    patch = bps.encode(base, rom, copies)
+    out = io.BytesIO()
+    bps.apply(base, patch, out)
+    assert out.getvalue() == rom, 'BPS round trip failed'
+    return patch
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--md', default=MD_ROM)
     ap.add_argument('--arcade', default=ARCADE_ZIP)
     ap.add_argument('-o', '--out', default=os.path.join(HERE, 'out', 'puyo2_link.md'))
     ap.add_argument('--assemble', action='store_true', help='reassemble src/link.s (needs m68k binutils)')
+    ap.add_argument('--bps', nargs='?', const=os.path.join(HERE, 'out', 'puyo2mdlink.bps'),
+                    help='also write the release patch (default out/puyo2mdlink.bps)')
     a = ap.parse_args()
     if a.assemble:
         code, syms = assemble()
@@ -423,10 +445,15 @@ def main():
         json.dump(dict(sorted(syms.items())), open(LINK_SYMS, 'w'), indent=0)
         print('wrote', LINK_BIN, 'and', LINK_SYMS)
         return
-    rom, _ = build(open(a.md, 'rb').read(), arcade_program(a.arcade))
+    md, prog = open(a.md, 'rb').read(), arcade_program(a.arcade)
+    rom, _ = build(md, prog)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     open(a.out, 'wb').write(rom)
     print('wrote', a.out)
+    if a.bps:
+        patch = bps_patch(md, prog, rom)
+        open(a.bps, 'wb').write(patch)
+        print('wrote', a.bps, len(patch), 'bytes')
 
 
 if __name__ == '__main__':
