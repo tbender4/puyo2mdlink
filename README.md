@@ -197,3 +197,4 @@ Technical notes: [docs/re_notes.md](docs/re_notes.md).
   (Zanac's arcade translation, extended to Mega Drive and Saturn)
 - *Puyo Puyo 2* © Compile 1994, Sega. No game data is distributed; the build reads your own
   ROMs.
+- License: MIT, see [LICENSE](LICENSE). It does not cover the game or the screenshots.
