@@ -59,6 +59,7 @@ jobs:
         run: |
           python3 tests/test_build.py --arcade "$ARCADE"
           python3 tests/test_bps.py --md "$MD" --arcade "$ARCADE"
+          python3 tests/test_release.py
 
       - name: Build patch and check patch.sh
         run: |
@@ -111,7 +112,9 @@ jobs:
         run: |
           if [ "$OUTCOME" != success ]; then
             python3 tools/discord_notify.py "$OUTCOME" "publish $OUTCOME"
-          else
+          elif [ -n "$RELEASE_URL" ]; then
             [ "$INPUT_DRAFT" = true ] && verb=draft || verb=published
             python3 tools/discord_notify.py success "$verb $RELEASE_TITLE" "$RELEASE_URL"
+          else
+            python3 tools/discord_notify.py success "nothing new to publish"
           fi

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """tools/release.py - Publish a directory of release files to a GitHub Release.
 
-Trimmed from puyopuy2e's tools/release.py: one patch, no version numbers (the tag names the
-release). Only the Python 3 standard library is used. Reads GITHUB_TOKEN from the environment."""
-import argparse, json, os, subprocess, sys, urllib.error, urllib.parse, urllib.request
+Trimmed from puyopuy2e's tools/release.py (its RC numbering, commit da38eae): the patch is
+published as puyo2mdlink-rcN.bps, and N goes up by one only when the patch differs from the
+previous release's. Only the Python 3 standard library is used. Reads GITHUB_TOKEN from the environment."""
+import argparse, json, os, re, subprocess, sys, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -13,6 +14,39 @@ import build
 API_BASE = 'https://api.github.com'
 UPLOAD_BASE = 'https://uploads.github.com'
 HTTP_TIMEOUT = 60
+PATCH = 'puyo2mdlink.bps'
+RC_NAME = re.compile(r'puyo2mdlink-rc(\d+)\.bps')
+
+
+def number_rc(dist, prev):
+    """Rename dist's puyo2mdlink.bps to puyo2mdlink-rcN.bps. prev is the previous release's
+    {asset name: bytes}; releases from before RC numbering count as none. Returns N."""
+    old = {int(m[1]): data for name, data in prev.items() if (m := RC_NAME.fullmatch(name))}
+    rc = max(old, default=0)
+    f = Path(dist) / PATCH
+    rc += old.get(rc) != f.read_bytes()
+    f.rename(f.with_name(f'puyo2mdlink-rc{rc}.bps'))
+    return rc
+
+
+def new_files(dist, prev):
+    """dist's files that the previous release lacks or has with other bytes (a patcher script
+    fix is published even when the RC does not move)"""
+    return [f.name for f in sorted(Path(dist).iterdir()) if prev.get(f.name) != f.read_bytes()]
+
+
+def previous_assets(repo, tag, token):
+    """{name: bytes} of the newest published release older than tag that has its RC patch (the
+    patch is uploaded last, so only a complete release has it); {} if none"""
+    releases = [r for r in _gh_request('GET', f'{API_BASE}/repos/{repo}/releases?per_page=30', token)
+                if not r.get('draft')]      # newest first; a re-run of an older tag skips the newer ones
+    start = next((i + 1 for i, r in enumerate(releases) if r.get('tag_name') == tag), 0)
+    rel = next((r for r in releases[start:] if any(RC_NAME.fullmatch(a['name']) for a in r.get('assets', ()))), None)
+    out = {}
+    for a in (rel or {}).get('assets', ()):
+        with urllib.request.urlopen(a['browser_download_url'], timeout=HTTP_TIMEOUT) as resp:
+            out[a['name']] = resp.read()
+    return out
 
 
 def _git(cwd, *args):
@@ -29,7 +63,7 @@ def git_changelog(cwd=ROOT):
     return prev_tag, [line for line in raw.splitlines() if line]
 
 
-def release_notes(repo=None, tag=None, prev_tag='', commits=()):
+def release_notes(repo=None, tag=None, prev_tag='', commits=(), patch=PATCH):
     """GitHub Release markdown: git commits, the ROMs needed, how to patch."""
     md = os.path.basename(build.MD_ROM)
     lines = []
@@ -50,16 +84,16 @@ def release_notes(repo=None, tag=None, prev_tag='', commits=()):
     lines += [
         '',
         '### Patching',
-        'Put `puyo2mdlink.bps`, the script for your system and your two ROMs in one folder, then run:',
+        f'Put `{patch}`, the script for your system and your two ROMs in one folder, then run:',
         '',
         '#### Windows (PowerShell)',
         '```powershell',
-        rf'powershell -ExecutionPolicy Bypass -File .\patch.ps1 "{md}" puyopuy2.zip puyo2mdlink.bps',
+        rf'powershell -ExecutionPolicy Bypass -File .\patch.ps1 "{md}" puyopuy2.zip {patch}',
         '```',
         '',
         '#### Linux / macOS',
         '```sh',
-        f'sh patch.sh "{md}" puyopuy2.zip puyo2mdlink.bps',
+        f'sh patch.sh "{md}" puyopuy2.zip {patch}',
         '```',
         '',
         'The output is `Puyo Puyo 2 (Japan) (v1.1) [4P Link].md` next to the Mega Drive ROM.',
@@ -67,7 +101,7 @@ def release_notes(repo=None, tag=None, prev_tag='', commits=()):
         '### Manual patching',
         'The patch applies to `base.bin` (the Mega Drive ROM followed by the two arcade chips), not to '
         'the Mega Drive ROM. Write it with `--base-only` (`-BaseOnly` in PowerShell), then apply '
-        '`puyo2mdlink.bps` with a BPS patcher such as [RomPatcher.js](https://www.marcrobledo.com/RomPatcher.js/).',
+        f'`{patch}` with a BPS patcher such as [RomPatcher.js](https://www.marcrobledo.com/RomPatcher.js/).',
     ]
     return '\n'.join(lines)
 
@@ -100,10 +134,10 @@ def _find_release(repo, tag, token):
     return next((r for r in releases if r.get('tag_name') == tag), None)
 
 
-def publish_github_release(repo, tag, files, token, body='', draft=False, target=None):
+def publish_github_release(repo, tag, files, token, title=None, body='', draft=False, target=None):
     """Create or update a GitHub Release for `tag` and idempotently upload `files`."""
     rel = _find_release(repo, tag, token)
-    spec = {'tag_name': tag, 'name': tag, 'body': body, 'draft': draft}
+    spec = {'tag_name': tag, 'name': title or tag, 'body': body, 'draft': draft}
     if not draft:
         spec['make_latest'] = 'true'
     if target:
@@ -117,7 +151,10 @@ def publish_github_release(repo, tag, files, token, body='', draft=False, target
         print(f'updated GitHub release {tag} (id={rel["id"]}, draft={rel.get("draft")})')
 
     existing = {a['name']: a['id'] for a in rel.get('assets', ())}
-    for path in files:
+    # the RC patch goes first and comes back last: only a complete release has it (see previous_assets)
+    for name in [n for n in existing if RC_NAME.fullmatch(n)]:
+        _gh_request('DELETE', f'{API_BASE}/repos/{repo}/releases/assets/{existing.pop(name)}', token)
+    for path in sorted(files, key=lambda f: bool(RC_NAME.fullmatch(os.path.basename(f)))):
         name = os.path.basename(path)
         if name in existing:
             _gh_request('DELETE', f'{API_BASE}/repos/{repo}/releases/assets/{existing[name]}', token)
@@ -141,15 +178,22 @@ def main():
     token = os.environ.get('GITHUB_TOKEN')
     if not token:
         raise SystemExit('GITHUB_TOKEN environment variable is required')
-    files = sorted(str(f) for f in Path(args.dir).glob('*') if f.is_file())
-    if not files:
-        raise SystemExit(f'no files to upload in {args.dir}')
+    if not (Path(args.dir) / PATCH).is_file():
+        raise SystemExit(f'{PATCH} not found in {args.dir}')
 
     prev_tag, commits = git_changelog(ROOT)
     try:
+        prev = previous_assets(args.repo, args.tag, token)
+        rc = number_rc(args.dir, prev)
+        if not new_files(args.dir, prev):
+            print('nothing differs from the previous release: nothing to publish')
+            return
+        files = sorted(str(f) for f in Path(args.dir).iterdir() if f.is_file())
+        title = f'puyo2mdlink RC{rc}'
         url = publish_github_release(
-            args.repo, args.tag, files, token,
-            body=release_notes(repo=args.repo, tag=args.tag, prev_tag=prev_tag, commits=commits),
+            args.repo, args.tag, files, token, title=title,
+            body=release_notes(repo=args.repo, tag=args.tag, prev_tag=prev_tag, commits=commits,
+                               patch=f'puyo2mdlink-rc{rc}.bps'),
             draft=args.draft, target=args.target,
         )
     except urllib.error.HTTPError as e:
@@ -159,7 +203,7 @@ def main():
     print('release URL:', url)
     if os.environ.get('GITHUB_OUTPUT'):     # step outputs for later workflow steps
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
-            f.write(f'url={url}\ntitle={args.tag}\n')
+            f.write(f'url={url}\ntitle={title}\n')
 
 
 if __name__ == '__main__':

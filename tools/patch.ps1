@@ -3,7 +3,7 @@
   Apply the Puyo Puyo 2 4-player link patch. Needs both of your ROMs: the patch's source is
   base.bin = the Mega Drive ROM + epr-17241.ic32 + epr-17240.ic31 from the arcade zip, joined.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\patch.ps1 "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink.bps
+  powershell -ExecutionPolicy Bypass -File .\patch.ps1 "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-rcN.bps
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\patch.ps1 "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip -BaseOnly
   (writes base.bin only, for applying the .bps with a BPS patcher such as RomPatcher.js)
@@ -98,7 +98,7 @@ function Read-ZipEntry([System.IO.Compression.ZipArchive]$Archive, [string]$Name
 
 if ($BaseOnly -and $Patch -and -not $Out) { $Out = $Patch; $Patch = '' }   # third name is the output
 if ($BaseOnly -and $Out -like '*.bps') { throw "Refusing to write base.bin over $Out (-BaseOnly takes no patch)" }
-if (-not $BaseOnly -and -not $Patch) { throw 'Usage: patch.ps1 <md rom> <puyopuy2.zip> <puyo2mdlink.bps> [out.md]  |  patch.ps1 <md rom> <puyopuy2.zip> -BaseOnly [base.bin]' }
+if (-not $BaseOnly -and -not $Patch) { throw 'Usage: patch.ps1 <md rom> <puyopuy2.zip> <puyo2mdlink-rcN.bps> [out.md]  |  patch.ps1 <md rom> <puyopuy2.zip> -BaseOnly [base.bin]' }
 $mdPath = (Resolve-Path -LiteralPath $Md).Path
 $zipPath = (Resolve-Path -LiteralPath $Zip).Path
 $raw = if ($Out) { $Out } else { Join-Path (Split-Path -Parent $mdPath) $(if ($BaseOnly) { 'base.bin' } else { 'Puyo Puyo 2 (Japan) (v1.1) [4P Link].md' }) }

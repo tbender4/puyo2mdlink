@@ -87,8 +87,8 @@ This was developed with a console-friendly experience in mind.
 
 ## Patching
 
-Download `puyo2mdlink.bps`, `patch.sh` and `patch.ps1` from the
-[latest release](https://github.com/tbender4/puyo2mdlink/releases/latest).
+Download `puyo2mdlink-rcN.bps` (N: the release candidate number), `patch.sh` and `patch.ps1`
+from the [latest release](https://github.com/tbender4/puyo2mdlink/releases/latest).
 
 Patching the game requires both the original Mega Drive and Arcade C2 ROM files. There is a
 prerequisite of preparing an intermediate `base.bin` made from both ROMs. The structure is
@@ -101,11 +101,11 @@ the patch in one step (they are also in `tools/` in this repository). Put them, 
 both ROMs in one folder and run:
 
 ```sh
-sh patch.sh "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink.bps
+sh patch.sh "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-rcN.bps
 ```
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\patch.ps1 "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink.bps
+powershell -ExecutionPolicy Bypass -File .\patch.ps1 "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-rcN.bps
 ```
 
 The output is `Puyo Puyo 2 (Japan) (v1.1) [4P Link].md` next to the Mega Drive ROM file.
@@ -132,7 +132,7 @@ The output is `out/puyo2_link.md`. To use ROMs elsewhere or another output name:
 
 ### Generating the release patch
 For releases, use `--bps` to write the patch described in [Patching](#patching) to
-`out/puyo2mdlink.bps`.
+`out/puyo2mdlink.bps` (CI publishes it as `puyo2mdlink-rcN.bps`; N goes up when the patch changes).
 
 ### A note on the 68000 code
 The link code in `src/link.s` is already assembled into `src/link.bin` and
