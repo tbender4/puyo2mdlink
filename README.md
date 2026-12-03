@@ -18,6 +18,9 @@ Download the latest BPS patch and helper scripts (`patch.sh` / `patch.ps1`) from
 [Releases](https://github.com/tbender4/puyo2mdlink/releases). See [Patching](#patching) for the
 ROMs it needs and how to apply it.
 
+Have two Sega C2 arcade boards instead? See the
+[Sega C2 arcade CN2 backport](docs/c2_notes.md).
+
 ## Features
 
 This was developed with a console-friendly experience in mind.
@@ -115,7 +118,8 @@ switch `--base-only` (`-BaseOnly` in PowerShell). Then apply the `.bps` patch to
 
 ## Build From Source
 
-Building requires both the original Mega Drive and Arcade C2 ROM files. A Python script is provided to create the final patched game.
+Building requires both the original Mega Drive and Arcade C2 ROM files. A Python script is
+provided to create the final patched game.
 
 ### Requirements
 - Python 3
@@ -137,23 +141,25 @@ For releases, use `--bps` to write the patch described in [Patching](#patching) 
 ### A note on the 68000 code
 The link code in `src/link.s` is already assembled into `src/link.bin` and
 `src/link_syms.json`, so building does not need an assembler. If editing `src/link.s`,
-run `python3 build.py --assemble` to update them; this requires `binutils-m68k-linux-gnu` to be installed.
+run `python3 build.py --assemble` to update them; this requires `binutils-m68k-linux-gnu` to
+be installed.
 
 ## Play in BizHawk
 
 A PowerShell script is provided to play this game over two instances of BizHawk:
 
 ```
-.\bizhawk\link2.ps1 [-Pads] [-EmuHawk path\to\EmuHawk.exe]
+.\bizhawk\link2.ps1 [-C2] [-Pads] [-EmuHawk path\to\EmuHawk.exe]
 ```
 
 - Starts two EmuHawk windows (Genesis core) running `bizhawk/md4plink.lua`
   - Window A is players 1 and 2, window B is players 3 and 4
   - Finds `EmuHawk.exe` on `PATH`, or pass `-EmuHawk`
+- `-C2` runs the Sega C2 build instead, on BizHawk's MAME core ([details](docs/c2_notes.md#play-in-bizhawk))
 - Window B uses its own `config_B.ini`, copied from `config.ini` the first time
   - On a fresh BizHawk install, **start and close EmuHawk once before the first run**
-- `-Pads` (run once) sets up four players in both configs and turns on background input, so
-  each window reads its players without focus:
+- `-Pads` (run once) sets up four players in both configs, for both builds, and turns on
+  background input, so each window reads its players without focus:
 
   | Player | Window | Keyboard (move, A B C, Start) | Pad |
   |---|---|---|---|
@@ -165,14 +171,17 @@ A PowerShell script is provided to play this game over two instances of BizHawk:
   - Pad n is BizHawk's `Xn` (or `Jn` for a plain joystick), in the order BizHawk finds the pads.
     Plugging or unplugging one renumbers the rest, so plug all pads in before starting.
   - With background input on, keys typed into other programs also reach the game
+- BizHawk 2.11.1 may show an error about its `Lua` folder at start: click OK. It is a BizHawk
+  bug when its Lua console restarts; the link script restarts and runs
 
 ## Play in MAME (alternative)
 
 ```
-.\mame\link2.ps1 [-Mame path\to\mame.exe]
+.\mame\link2.ps1 [-C2] [-Mame path\to\mame.exe]
 ```
 
 - Starts two `megadrij` windows with the `md4plink` plugin (`mame/md4plink`)
+- `-C2` runs the Sega C2 build instead ([details](docs/c2_notes.md#play-in-mame-alternative))
 - Finds `mame.exe` on `PATH`, or pass `-Mame`
 
 ## Real hardware
@@ -187,7 +196,10 @@ python tests/test_bps.py     # release patch round trip, no arcade bytes in it
 python tests/test_wire.py    # two consoles on one cable, instruction-interleaved (needs unicorn)
 ```
 
-Technical notes: [docs/re_notes.md](docs/re_notes.md).
+Technical notes:
+
+- [docs/re_notes.md](docs/re_notes.md): Mega Drive vs arcade reverse engineering
+- [docs/c2_notes.md](docs/c2_notes.md): Sega C2 build, chips and cable
 
 ## Credits
 

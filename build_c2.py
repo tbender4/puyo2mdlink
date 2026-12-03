@@ -2,18 +2,19 @@
 """Puyo Puyo 2 (Sega C2): 4-player link over the CN2 header, no daughterboard.
 
     build_c2.py              -> out/c2/epr-17241.ic32, epr-17240.ic31 (program EPROMs)
+                                and out/c2/puyopuy2.zip (the MAME set with them, for MAME/BizHawk)
     build_c2.py --bps        also out/puyo2c2link.zip: one BPS per EPROM
     build_c2.py --assemble   (after editing src/c2link.s or src/wire.s)
 
 src/c2link.s is assembled ahead of time into src/c2link.bin and src/c2link_syms.json
 (like the MD build's link.bin), so the build itself needs only Python and the
-MAME puyopuy2 set. out/c2/patch.lua lists the changed program ranges and OUT_INV, for
-testing in MAME without a ROM checksum warning (mame/c2link)."""
+MAME puyopuy2 set."""
 import argparse, io, json, os, shutil, struct, sys, tempfile, zipfile
 import build
 from build import HERE, CHIPS, ARCADE_ZIP, arcade_program, run_tool, jmp, jsr
 
 BASE = 0x2ea90             # free in the Japanese and English programs ($2ea84-$2ffff)
+# mame/c2link/init.lua and bizhawk/md4plink.lua spot the build by BASE; init.lua reads OUT_INV at $8ff
 END = 0x30000
 C2_BIN = os.path.join(HERE, 'src', 'c2link.bin')
 C2_SYMS = os.path.join(HERE, 'src', 'c2link_syms.json')
@@ -87,20 +88,6 @@ def chips(prog):
     return {name: bytes(prog[i::2]) for i, (name, _) in enumerate(CHIPS)}
 
 
-def changed_ranges(old, new):
-    out, i = [], 0
-    while i < len(new):
-        if old[i] != new[i]:
-            j = i
-            while j < len(new) and old[j] != new[j]:
-                j += 1
-            out.append((i, new[i:j].hex()))
-            i = j
-        else:
-            i += 1
-    return out
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--arcade', default=ARCADE_ZIP)
@@ -118,11 +105,13 @@ def main():
     stock = arcade_program(a.arcade)
     prog = build_c2(stock)
     os.makedirs(a.out, exist_ok=True)
-    for name, data in chips(prog).items():
+    new = chips(prog)
+    for name, data in new.items():
         open(os.path.join(a.out, name), 'wb').write(data)
-    with open(os.path.join(a.out, 'patch.lua'), 'w') as f:   # for mame/c2link (no JSON in MAME's Lua)
-        f.write('return { out_inv = %d, ranges = {\n' % json.load(open(C2_SYMS))['OUT_INV']
-                + ''.join('{0x%x, "%s"},\n' % r for r in changed_ranges(stock, prog)) + '} }\n')
+    with zipfile.ZipFile(a.arcade) as src, \
+            zipfile.ZipFile(os.path.join(a.out, 'puyopuy2.zip'), 'w', zipfile.ZIP_DEFLATED) as z:
+        for n in src.namelist():   # the board's other ROMs as they are
+            z.writestr(n, new.get(n) or src.read(n))
     print('wrote', a.out)
     if a.bps:
         sys.path.insert(0, os.path.join(HERE, 'tools'))

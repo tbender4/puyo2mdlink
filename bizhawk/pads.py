@@ -1,5 +1,9 @@
 """Bind 4 players across two EmuHawk configs: side A = players 1/2, side B = 3/4.
 
+Binds both builds: the Mega Drive one (Genesis core) and the Sega C2 one (MAME core,
+which has no default binds). On the C2 each window is one board with its players 1
+and 2: A and B are buttons 1 and 2, C inserts a coin, Start is that player's start.
+
 usage: python pads.py <BizHawk folder>   (writes config.ini and config_B.ini there)
 
 Each player gets one keyboard cluster and one pad. BizHawk 2.11 names pads by SDL
@@ -21,6 +25,10 @@ KEYS = {1: ('W',       'S',       'A',       'D',       'Z',       'X',       'C
 BUTTONS = ('Up', 'Down', 'Left', 'Right', 'A', 'B', 'C', 'Start')
 PAD_ONLY = ('X', 'Y', 'Z', 'Mode')
 CONTROLLER = 'GPGX Genesis Controller'
+# BizHawk's MAME core: one controller for every game, buttons named by MAME (puyopuy2's)
+MAME = 'MAME Controller'
+MAME_BUTTONS = {1: ('P1 Up', 'P1 Down', 'P1 Left', 'P1 Right', 'P1 Button 1', 'P1 Button 2', 'Coin 1', '1 Player Start'),
+                2: ('P2 Up', 'P2 Down', 'P2 Left', 'P2 Right', 'P2 Button 1', 'P2 Button 2', 'Coin 2', '2 Players Start')}
 
 
 def pad_part(default, n):
@@ -38,11 +46,18 @@ def binds(defaults, players):
     return out
 
 
+def mame_binds(genesis):
+    """The Genesis binds (less X/Y/Z/Mode) on the board's players 1 and 2."""
+    return {name: genesis[f'P{port} {b}'] for port in (1, 2) for b, name in zip(BUTTONS, MAME_BUTTONS[port])}
+
+
 def write(path, players, defaults):
     cfg = json.loads(path.read_text(encoding='utf-8-sig'))
     cfg['AcceptBackgroundInput'] = True
     cfg['AcceptBackgroundInputControllerOnly'] = False
-    cfg['AllTrollers'].setdefault(CONTROLLER, {}).update(binds(defaults, players))
+    genesis = binds(defaults, players)
+    cfg['AllTrollers'].setdefault(CONTROLLER, {}).update(genesis)
+    cfg['AllTrollers'].setdefault(MAME, {}).update(mame_binds(genesis))
     path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding='utf-8')
 
 

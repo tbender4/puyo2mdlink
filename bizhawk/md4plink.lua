@@ -1,9 +1,11 @@
--- md4plink for BizHawk (Genesis core gpgx): links two EmuHawk instances running
--- the Puyo Puyo 2 (Mega Drive) 4-player link build.
+-- md4plink for BizHawk: links two EmuHawk instances running the Puyo Puyo 2
+-- 4-player link build, either the Mega Drive one (Genesis core gpgx) or the Sega
+-- C2 one (MAME core, out/c2/puyopuy2.zip from build_c2.py). Both builds share
+-- the driver (src/wire.s), its RAM and its election, so one bridge serves both.
 --
--- BizHawk Lua cannot change what the CPU reads from the EXT port, so unlike the
--- MAME plugin this bridge skips the nibble wire. It finishes the console's own
--- election (an empty EXT port reads TR high: ST_MACK -> link_up $81; ST_SLAVE
+-- BizHawk Lua cannot change what the CPU reads from the EXT port (C2: CN2), so
+-- unlike the MAME plugins this bridge skips the wire. It finishes the console's own
+-- election (an empty port reads TR high: ST_MACK -> link_up $81; ST_SLAVE
 -- with the timer at 1 -> link_up $82), parks the driver in state 0 (no poll,
 -- no stall watchdog) and moves whole bytes between the TX/RX rings once per
 -- frame, through the same journals as the MAME plugin (transport.lua).
@@ -14,17 +16,29 @@
 local here = debug.getinfo(1, 'S').source:sub(2):match('^(.*)[/\\]') or '.'
 local transport = dofile(here .. '/../mame/md4plink/transport.lua')
 
-local R = 0xff0000                 -- mainmemory (68K RAM) base
 local LINKFLAG, TXTAIL, TXCOUNT = 0xffa500, 0xffa522, 0xffa524
 local RXHEAD, RXCOUNT = 0xffa528, 0xffa52c
 local TXRING, RXRING = 0xffa800, 0xffa900
 local L_STATE, L_TIMER = 0xffa560, 0xffa564
 local ST_IDLE, ST_MWAIT, ST_MACK, ST_SLAVE, ST_LINK, ST_KILL = 0, 2, 3, 4, 5, 7
 
-local function rd8(a) return mainmemory.read_u8(a - R) end
-local function wr8(a, v) mainmemory.write_u8(a - R, v) end
-local function rd16(a) return mainmemory.read_u16_be(a - R) end
-local function wr16(a, v) mainmemory.write_u16_be(a - R, v) end
+while emu.getsystemid() ~= 'GEN' and emu.getsystemid() ~= 'Arcade' do emu.frameadvance() end
+local arcade = emu.getsystemid() == 'Arcade'
+-- the 68000's 64 KB of work RAM ($ff0000; the C2 mirrors it at $e00000)
+local RAM = mainmemory.getname()
+if arcade then
+	for _, d in pairs(memory.getmemorydomainlist()) do   -- 0-indexed table
+		if d:find(': ram :', 1, true) then RAM = d end
+	end
+	assert(RAM ~= mainmemory.getname(), 'no C2 work RAM domain')
+	-- the link build's entry table (bra) at build_c2.py BASE
+	assert(memory.read_u16_be(0x2ea90, mainmemory.getname()) == 0x6000,
+		'stock C2 program: load out/c2/puyopuy2.zip from build_c2.py')
+end
+local function rd8(a) return memory.read_u8(a & 0xffff, RAM) end
+local function wr8(a, v) memory.write_u8(a & 0xffff, v, RAM) end
+local function rd16(a) return memory.read_u16_be(a & 0xffff, RAM) end
+local function wr16(a, v) memory.write_u16_be(a & 0xffff, v, RAM) end
 
 local side = os.getenv('MD4PLINK_SIDE') or 'A'
 assert(side == 'A' or side == 'B', 'MD4PLINK_SIDE must be A or B')
@@ -39,7 +53,7 @@ end
 local link, err = transport.new(dir .. '/' .. side .. '_to_' .. peer .. '.bin',
 	dir .. '/' .. peer .. '_to_' .. side .. '.bin', log)
 assert(link, tostring(err) .. ' (set MD4PLINK_DIR to a new folder, or use bizhawk/link2.ps1)')
-log('=== start side ' .. side .. ' ===')
+log('=== start side ' .. side .. (arcade and ' (C2)' or ' (MD)') .. ' ===')
 link:reset()
 
 local linked, silent = false, 0
@@ -58,7 +72,7 @@ local function frame()
 		if st == ST_LINK then             -- our link_up ran: park the driver
 			wr8(L_STATE, ST_IDLE)
 			linked, silent = true, 0
-			log('link up as ' .. (side == 'A' and 'master' or 'slave') .. ' console')
+			log('link up as ' .. (side == 'A' and 'master' or 'slave'))
 		elseif ok and st == ST_MWAIT then
 			if side == 'A' then
 				wr8(L_STATE, ST_MACK)

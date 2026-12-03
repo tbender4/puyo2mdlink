@@ -32,7 +32,8 @@
 |  IO_PASS         sender: body done, pass the turn (toggle TH; MD: and L_TH)
 |  LINK_UP_GLUE    platform RAM to clear when the link comes up
 |  HINT_EXIT       return from the line interrupt
-| and the constant HINT_LINES, the line interrupt poll interval (VDP reg 10 + 1).
+| and the constants HINT_LINES, the line interrupt poll interval (VDP reg 10 + 1),
+| and HINT_STEPS, the poll steps per line interrupt.
 
 | arcade link RAM (same addresses in the C2 program and the MD build)
 	.equ	LINKFLAG, 0xffa500	| bit7 established, $81 master / $82 slave
@@ -97,7 +98,7 @@ hint_hook:
 	bcc	2f			| receiving or waiting for the turn: nothing new
 	tst.b	L_WAIT
 	bne	2f			| sender, no ack yet
-1:	moveq	#4,d7
+1:	moveq	#HINT_STEPS,d7
 	bsr	link_poll
 2:	move.l	(sp)+,d7
 	HINT_EXIT

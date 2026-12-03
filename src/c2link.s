@@ -19,7 +19,8 @@
 | Output polarity: 1 = a written 1 pulls the pin low (open-collector driver, the
 | "A1603C"). Unverified: set it from a measurement of a real board's CN2.
 	.equ	OUT_INV, 1
-	.equ	HINT_LINES, 4		| line interrupt poll interval: 8 handshakes a byte
+	.equ	HINT_LINES, 8		| line interrupt poll interval: real 4P traffic peaks at 80 of 255 ring bytes
+	.equ	HINT_STEPS, 2		| poll steps per line interrupt
 
 | C2 game routines
 	.equ	C2_INSTALL, 0xa46e	| a1 = TCB, a2 = routine
@@ -96,7 +97,7 @@
 	.macro	LINK_UP_GLUE
 	.endm
 	.macro	HINT_EXIT
-	ori.w	#0x0300,(sp)		| back at mask 3, as the game's rtr stubs left it
+	ori.w	#0x0300,(sp)		| mask 3: levels 1-3 stay off, as the game's rtr stubs left them
 	rte
 	.endm
 
@@ -131,8 +132,10 @@ waitvbl_hook:
 
 | VBlank ISR (registers saved by the ISR)
 vbl_hook:
-	move.w	#0x8a00+HINT_LINES-1,0xc00004	| the game sets reg 10 = 0 (every line) at boot
-	bsr	link_vbl
+	tst.b	0xfff060		| main loop mid VDP access: the ISR skips its register
+	bne	1f			| writes then ($564), and so must we
+	move.w	#0x8a00+HINT_LINES-1,0xc00004	| the game's VDP setup ($c04) sets reg 10 = 0 (every line)
+1:	bsr	link_vbl
 	moveq	#8,d7
 	bra	link_poll
 

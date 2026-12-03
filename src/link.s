@@ -14,6 +14,7 @@
 	.equ	CTRL_RX,  0x40		| TH out, D0-D3 and TR in
 	.equ	CTRL_TX,  0x4f		| TH and D0-D3 out, TR in
 	.equ	HINT_LINES, 16		| line interrupt poll interval: 2 handshakes a byte
+	.equ	HINT_STEPS, 2		| poll steps per line interrupt
 
 | MD I/O for wire.s: TR = bit 5 of the EXT data port, TH = bit 6, D = bits 0-3
 	.macro	IO_TR reg
@@ -140,9 +141,11 @@ waitvbl_hook:
 
 vbl_hook:
 	jsr	0x1b0fe
-	move.w	#0x8a00+HINT_LINES-1,0xc00004	| the game's VDP setup ($dc4) resets both
 	bset	#4,0xfff000		| reg 0 shadow: HInt on from the next VBlank
-	bsr	link_vbl
+	tst.b	0xfff060		| main loop mid VDP access: the ISR skips its register
+	bne	1f			| writes then ($6fc), and so must we
+	move.w	#0x8a00+HINT_LINES-1,0xc00004	| the game's VDP setup ($dc4) resets it
+1:	bsr	link_vbl
 	moveq	#8,d7
 	bra	link_poll
 	WIRE_HINT

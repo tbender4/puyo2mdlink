@@ -1,17 +1,15 @@
 -- c2link: links two MAME instances running Puyo Puyo 2 (Sega C2, puyopuy2) with
 -- the CN2 link build (build_c2.py), as if their CN2 headers were cabled together.
 --
--- At machine start it patches the stock program in memory from out/c2/patch.lua
--- (no ROM checksum warning; the ROM files stay stock). Then, like md4plink, each
+-- Run it on the patched set out/c2/puyopuy2.zip (the same chips as the EPROMs;
+-- MAME warns about their checksums). Like md4plink, each
 -- instance plays the remote board's side of the wire protocol (src/wire.s, one bit
 -- per handshake) against its own 68000: a write tap on port D sees the local
 -- board's data/strobe pins, a read tap on port C answers with the virtual peer's,
 -- so bits move at local CPU speed. Bytes travel between the instances through
 -- md4plink's journals. Side A always ends up master ($81), B slave ($82).
 --
--- env: C2LINK_SIDE = A | B, C2LINK_DIR = fresh folder shared by both,
---      C2LINK_PATCH = patch.lua (default ../../out/c2/patch.lua from this plugin;
---      it also carries the build's output polarity, OUT_INV).
+-- env: C2LINK_SIDE = A | B, C2LINK_DIR = fresh folder shared by both.
 
 local exports = {
 	name = 'c2link',
@@ -26,7 +24,6 @@ local PORTC, PORTD = 0x840004, 0x840006     -- word bases; the ports are the odd
 local L_STATE = 0xffa560
 local ST_MWAIT, ST_MACK, ST_SLAVE, ST_LINK = 2, 3, 4, 5
 local DOUT, SOUT = 5, 4                      -- port D bits: CN2 pins 10 / 11
-local plugin_dir = debug.getinfo(1, 'S').source:sub(2):match('(.*[/\\])') or './'
 
 local side, link, logf, space, out_inv
 local write_tap, read_tap, prestart_sub, frame_sub, stop_sub
@@ -194,35 +191,21 @@ local function do_frame()
 	end
 end
 
-local function apply_patch()
-	local path = os.getenv('C2LINK_PATCH') or (plugin_dir .. '../../out/c2/patch.lua')
-	local patch = dofile(path)
-	local ranges = patch.ranges
-	out_inv = patch.out_inv                -- OUT_INV of the build (output polarity)
-	local rom = manager.machine.memory.regions[':maincpu']
-	for _, r in ipairs(ranges) do
-		local at, hex = r[1], r[2]
-		for i = 0, #hex // 2 - 1 do
-			-- the region holds host-order 16-bit words: patch bytes inside their word
-			local a, b = at + i, tonumber(hex:sub(2 * i + 1, 2 * i + 2), 16)
-			local w = rom:read_u16(a & ~1)
-			if a & 1 == 0 then w = (w & 0x00ff) | (b << 8) else w = (w & 0xff00) | b end
-			rom:write_u16(a & ~1, w)
-		end
+-- the link build's entry table, and its output polarity from the boot port D value
+-- at $8ff (0xa0 | (1 ^ OUT_INV) << 4, build_c2.py)
+local function check_build()
+	if space:read_u16(0x2ea90) ~= 0x6000 then
+		log('stock program: load out/c2/puyopuy2.zip (build_c2.py), not the original set')
+		return false
 	end
-	-- check through the CPU's view
-	for _, r in ipairs(ranges) do
-		local at, hex = r[1], r[2]
-		for i = 0, #hex // 2 - 1 do
-			assert(space:read_u8(at + i) == tonumber(hex:sub(2 * i + 1, 2 * i + 2), 16),
-				string.format('c2link: patch readback at %x', at + i))
-		end
-	end
-	log(string.format('patched %d ranges from %s', #ranges, path))
+	out_inv = ((space:read_u8(0x8ff) >> 4) & 1) ~ 1
+	log('link build, OUT_INV ' .. out_inv)
+	return true
 end
 
 local function do_prestart()
 	for _, tap in ipairs({ write_tap, read_tap }) do tap:remove() end
+	started = false
 	if emu.romname() ~= 'puyopuy2' then return end
 	side = os.getenv('C2LINK_SIDE') or 'A'
 	assert(side == 'A' or side == 'B', 'C2LINK_SIDE must be A or B')
@@ -231,7 +214,7 @@ local function do_prestart()
 	pcall(lfs.mkdir, dir)
 	if not logf then logf = io.open(dir .. '/' .. side .. '.log', 'a') end
 	space = manager.machine.devices[':maincpu'].spaces['program']
-	apply_patch()
+	if not check_build() then return end
 	if not link then
 		local err
 		link, err = transport_factory.new(dir .. '/' .. side .. '_to_' .. peer .. '.bin',
