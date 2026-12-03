@@ -71,6 +71,7 @@
 
 	.equ	STALL_MAX, 240		| 4 s without a nibble = link down
 	.equ	QUIET,     STALL_MAX+30	| TH high this long before any re-election
+	.equ	HINT_LINES, 16		| line interrupt poll interval (VDP reg 10 + 1)
 
 | MD game routines (scheduler matches C2 $a414-$a548)
 	.equ	MD_INSTALL, 0x8a54	| C2 $a46e: a1 = TCB, a2 = routine
@@ -113,9 +114,31 @@ waitvbl_hook:
 
 vbl_hook:
 	jsr	0x1b0fe
+	move.w	#0x8a00+HINT_LINES-1,0xc00004	| the game's VDP setup ($dc4) resets both
+	bset	#4,0xfff000		| reg 0 shadow: HInt on from the next VBlank
 	bsr	link_vbl
 	moveq	#8,d7
 	bra	link_poll
+
+| line interrupt (vector $70, was an rtr stub): poll every HINT_LINES lines, so
+| bytes move while the game is busy and not only when both consoles idle at once
+| Fast exit while only waiting on the peer (TR unchanged and nothing of ours to
+| put on D): most busy-time interrupts, at about 40% of a link_poll call.
+hint_hook:
+	move.l	d7,-(sp)
+	moveq	#0x20,d7
+	and.b	IO_DATA,d7
+	lsr.b	#5,d7			| d7 = TR
+	cmp.b	L_LASTIN,d7
+	bne	1f			| TR moved: work to do
+	cmpi.b	#4,L_PHASE
+	bcc	2f			| receiving or waiting for the turn: nothing new
+	tst.b	L_WAIT
+	bne	2f			| sender, no ack yet
+1:	moveq	#4,d7
+	bsr	link_poll
+2:	move.l	(sp)+,d7
+	rte
 
 | C2 runs TCB_RX before the task table and TCB_TX after it ($a38e, $a400)
 tasks_pre:

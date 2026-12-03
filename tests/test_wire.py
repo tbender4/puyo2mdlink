@@ -3,8 +3,8 @@
 two Unicorn 68000 cores, interleaved a few instructions at a time, with the
 cable modelled pin by pin (D0-D3 straight, TH/TR crossed, pull-ups).
 
-Checks election, both byte streams in order, VBlank polls interrupting the
-idle poll, unplug/replug, a console reset and a count above the credit or above 32.
+Checks election, both byte streams in order, VBlank and line-interrupt polls
+interrupting the idle poll, busy frames moved by line interrupts alone, unplug/replug, a console reset and a count above the credit or above 32.
 Needs: pip install unicorn.
 usage: test_wire.py [--md ROM] [--arcade puyopuy2.zip]
 """
@@ -64,17 +64,26 @@ class Console:
     def w8(self, a, v): self.uc.mem_write(a, bytes([v & 0xff]))
     def w16(self, a, v): self.uc.mem_write(a, struct.pack('>H', v & 0xffff))
 
-    def call(self, sym, d7=None, sp=0xfff000):
-        """Run a routine to completion (an interrupt or a fresh call)."""
+    def call(self, sym, d7=None, sp=0xfff000, rte=False):
+        """Run a routine to completion (an interrupt or a fresh call). rte: an
+        interrupt handler; Unicorn cannot run rte, so it stops there and checks
+        the stack is back at the exception frame and d7 is kept."""
         uc = self.uc
         saved = uc.context_save()
         if d7 is not None:
             uc.reg_write(UC_M68K_REG_D7, d7)
         uc.reg_write(UC_M68K_REG_SR, 0x2700)    # supervisor; SR before A7 (stack swap)
-        uc.reg_write(UC_M68K_REG_A7, sp - 4)
-        uc.mem_write(sp - 4, struct.pack('>I', STOP))
-        uc.emu_start(self.s[sym] if isinstance(sym, str) else sym, STOP, count=200000)
-        assert uc.reg_read(UC_M68K_REG_PC) == STOP, '%s: %s did not return' % (self.name, sym)
+        frame = struct.pack('>HI', 0x2000, STOP) if rte else struct.pack('>I', STOP)
+        uc.reg_write(UC_M68K_REG_A7, sp - len(frame))
+        uc.mem_write(sp - len(frame), frame)
+        d7_in = uc.reg_read(UC_M68K_REG_D7)
+        start = self.s[sym] if isinstance(sym, str) else sym
+        until = start + bytes(uc.mem_read(start, 64)).index(b'\x4e\x73') if rte else STOP
+        uc.emu_start(start, until, count=200000)
+        assert uc.reg_read(UC_M68K_REG_PC) == until, '%s: %s did not return' % (self.name, sym)
+        if rte:
+            assert uc.reg_read(UC_M68K_REG_A7) == sp - len(frame), '%s: %s stack off' % (self.name, sym)
+            assert uc.reg_read(UC_M68K_REG_D7) == d7_in, '%s: %s lost d7' % (self.name, sym)
         uc.context_restore(saved)
 
     def step_main(self, n):
@@ -95,6 +104,9 @@ class Console:
         # the ISR uses its own stack area so it can interrupt step_main
         self.call('link_vbl', sp=0xffd800)
         self.call('link_poll', d7=8, sp=0xffd800)
+
+    def hint(self):
+        self.call('hint_hook', sp=0xffd400, rte=True)
 
     def reset(self):
         self.uc.mem_write(0xff0000, b'\0' * 0x10000)
@@ -132,14 +144,21 @@ class Cable:
         return self.b if c is self.a else self.a
 
 
-def frames(a, b, n, traffic=True, rng=random):
+def frames(a, b, n, traffic=True, rng=random, busy=False):
+    """busy: no idle poll at all, only line interrupts (28 a frame)"""
     for _ in range(n):
         for c in (a, b):
-            budget = rng.randint(200, 3000)          # idle time this frame
+            other = b if c is a else a
+            budget = 0 if busy else rng.randint(200, 3000)   # idle time this frame
+            while busy and c.main is not None:
+                c.step_main(50)                       # the main loop ends its idle poll first
+            for _ in range(14 if busy else 0):
+                c.hint(); other.hint()
             while budget > 0:
                 k = rng.randint(1, 7)
                 c.step_main(k)
-                other = b if c is a else a
+                if rng.random() < 0.1:
+                    c.hint()                          # lands mid-poll: must back off
                 other.step_main(rng.randint(1, 7))
                 budget -= k
             c.vblank()                                # often lands mid-poll
@@ -227,6 +246,17 @@ def main():
     frames(a, b, 300)
     drain(a, b)
     print('streams ok: A->B %d bytes, B->A %d bytes' % (len(a.sent), len(b.sent)))
+
+    # game busy all frame: line interrupts alone keep both streams moving
+    got = len(a.got) + len(b.got)
+    frames(a, b, 300, busy=True)
+    for c in (a, b):
+        c.consume()
+    check_streams(a, b)
+    moved = len(a.got) + len(b.got) - got
+    assert moved > 300, 'line interrupts moved too little'
+    drain(a, b)
+    print('busy frames ok: %d bytes moved by line interrupts alone' % moved)
 
     # unplug: both drop within the stall timeout, replug relinks
     cable.plugged = False

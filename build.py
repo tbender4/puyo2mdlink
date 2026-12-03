@@ -141,6 +141,7 @@ def hooks(syms):
         (0x308, bytes.fromhex('610000b8027cf8ff'), jsr(ENTRY['boot']) + b'\x4e\x71'),
         (0x376, bytes.fromhex('41f900ffa060'), jmp(ENTRY['waitvbl'])),
         (0x750, bytes.fromhex('4eb90001b0fe'), jsr(ENTRY['vbl'])),
+        (0x70, bytes.fromhex('00000800'), struct.pack('>I', syms['hint_hook'])),  # level 4 vector: rtr stub
         (0x89b2, bytes.fromhex('41f900ffd000'), jsr(ENTRY['tasks_pre'])),
         (0x89ec, bytes.fromhex('203900ffa184'), jmp(ENTRY['tasks_post'])),
         (0x161b6, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # 2P VS menu entry
