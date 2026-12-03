@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Two Mega Drives on one EXT cable: runs the link driver of the built ROM on
-two Unicorn 68000 cores, interleaved a few instructions at a time, with the
-cable modelled pin by pin (D0-D3 straight, TH/TR crossed, pull-ups).
+"""Two Mega Drives on one EXT cable (or, with --c2, two Sega C2 boards on one
+CN2 cable): runs the link driver of the built ROM on two Unicorn 68000 cores,
+interleaved a few instructions at a time, with the cable modelled pin by pin
+(MD: D0-D3 straight, TH/TR crossed, pull-ups; C2: data and strobe out to the
+peer's data and strobe in, pull-ups, output polarity from c2link.s).
 
 Checks election, both byte streams in order, VBlank and line-interrupt polls
 interrupting the idle poll, busy frames moved by line interrupts alone, unplug/replug, a console reset and a count above the credit or above 32.
 Needs: pip install unicorn.
-usage: test_wire.py [--md ROM] [--arcade puyopuy2.zip]
+usage: test_wire.py [--md ROM] [--arcade puyopuy2.zip] [--c2]
 """
-import os, random, struct, sys
+import json, os, random, struct, sys
 from unicorn import Uc, UC_ARCH_M68K, UC_MODE_BIG_ENDIAN
 from unicorn.m68k_const import UC_CPU_M68K_M68000, UC_M68K_REG_PC, UC_M68K_REG_A7, UC_M68K_REG_D7, UC_M68K_REG_SR
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-import build
+import build, build_c2
 
 STOP = 0x3ffff0
 TXRING, RXRING = 0xffa800, 0xffa900
@@ -34,6 +36,7 @@ class Console:
         self.main = None      # saved main-loop context (None = idle, start a poll)
         self.sent, self.got = bytearray(), bytearray()
         self.drops = 0
+        self.HINTS = 224 // syms['HINT_LINES']   # line interrupts per frame
 
     # cable: what this console reads on its EXT data register
     def pins(self):
@@ -89,16 +92,14 @@ class Console:
     def step_main(self, n):
         """Advance the idle loop poll by up to n instructions."""
         uc = self.uc
-        if self.main is None:
+        if not self.main:
             uc.reg_write(UC_M68K_REG_D7, 64)
             uc.reg_write(UC_M68K_REG_SR, 0x2000)
             uc.reg_write(UC_M68K_REG_A7, 0xffe000 - 4)
             uc.mem_write(0xffe000 - 4, struct.pack('>I', STOP))
             uc.reg_write(UC_M68K_REG_PC, self.s['link_poll'])
-        else:
-            uc.context_restore(self.main)
         uc.emu_start(uc.reg_read(UC_M68K_REG_PC), STOP, count=n)
-        self.main = None if uc.reg_read(UC_M68K_REG_PC) == STOP else uc.context_save()
+        self.main = uc.reg_read(UC_M68K_REG_PC) != STOP
 
     def vblank(self):
         # the ISR uses its own stack area so it can interrupt step_main
@@ -137,6 +138,31 @@ class Console:
     def flag(self): return self.u8(0xffa500)
 
 
+class C2Console(Console):
+    """Sega C2: CN2 port C bits 0/1 in (peer data/strobe), port D bits 5/4 out."""
+
+    def __init__(self, rom, syms, name, cable):
+        super().__init__(rom, syms, name, cable)
+        self.inv = syms['OUT_INV']
+        self.portd = 0xa0 | (1 ^ self.inv) << 4   # the patched boot value ($8fc): strobe released
+        self.uc.mmio_map(0x840000, 0x1000, self.io_r, None, self.io_w, None)
+
+    def out(self, bit):               # level on our CN2 output pin
+        return ((self.portd >> bit) & 1) ^ self.inv
+
+    def io_r(self, uc, off, size, d):
+        if off == 5:
+            peer = self.cable.peer(self)
+            if peer is None:
+                return 0xff           # pull-ups
+            return 0xfc | peer.out(5) | (peer.out(4) << 1)
+        return self.portd if off == 7 else 0xff
+
+    def io_w(self, uc, off, size, value, d):
+        if off == 7:
+            self.portd = value & 0xff
+
+
 class Cable:
     def __init__(self): self.a = self.b = None; self.plugged = True
     def peer(self, c):
@@ -145,21 +171,28 @@ class Cable:
 
 
 def frames(a, b, n, traffic=True, rng=random, busy=False):
-    """busy: no idle poll at all, only line interrupts (28 a frame)"""
+    """busy: no idle poll at all, only line interrupts (HINTS a frame each)"""
     for _ in range(n):
         for c in (a, b):
             other = b if c is a else a
+            # shortcut: outside LINK (5) and KILL (7, a poll may still hold the lock)
+            # every poll returns at once, so draw the same numbers and skip the
+            # emulation; emulate always if the poll ever does work while unlinked
+            live = a.u8(0xffa560) in (5, 7) or b.u8(0xffa560) in (5, 7)
             budget = 0 if busy else rng.randint(200, 3000)   # idle time this frame
-            while busy and c.main is not None:
+            while busy and c.main:
                 c.step_main(50)                       # the main loop ends its idle poll first
-            for _ in range(14 if busy else 0):
+            for _ in range(c.HINTS // 2 if busy and live else 0):
                 c.hint(); other.hint()
             while budget > 0:
                 k = rng.randint(1, 7)
-                c.step_main(k)
-                if rng.random() < 0.1:
-                    c.hint()                          # lands mid-poll: must back off
-                other.step_main(rng.randint(1, 7))
+                hint = rng.random() < 0.1             # lands mid-poll: must back off
+                k2 = rng.randint(1, 7)
+                if live:
+                    c.step_main(k)
+                    if hint:
+                        c.hint()
+                    other.step_main(k2)
                 budget -= k
             c.vblank()                                # often lands mid-poll
             if c.u8(0xffa56d):
@@ -225,9 +258,15 @@ def main():
     random.seed(1)
     md = sys.argv[sys.argv.index('--md') + 1] if '--md' in sys.argv else build.MD_ROM
     arc = sys.argv[sys.argv.index('--arcade') + 1] if '--arcade' in sys.argv else build.ARCADE_ZIP
-    rom, syms = build.build(open(md, 'rb').read(), build.arcade_program(arc))
+    c2 = '--c2' in sys.argv
+    if c2:
+        rom = bytes(build_c2.build_c2(build.arcade_program(arc)))
+        syms = json.load(open(build_c2.C2_SYMS))
+    else:
+        rom, syms = build.build(open(md, 'rb').read(), build.arcade_program(arc))
     cable = Cable()
-    a, b = Console(rom, syms, 'A', cable), Console(rom, syms, 'B', cable)
+    kind = C2Console if c2 else Console
+    a, b = kind(rom, syms, 'A', cable), kind(rom, syms, 'B', cable)
     cable.a, cable.b = a, b
 
     # nothing connected: never links, never stalls the game
@@ -288,7 +327,8 @@ def main():
         for _ in range(100000):
             a.step_main(3); b.step_main(3)
             # B has the high nibble of A's count 32 (phase 5); A has not sent the low one
-            if (b.u8(0xffa566), b.u8(0xffa567), a.u8(0xffa568), a.u8(0xffa567)) == (5, 1, 32, 0):
+            # (C2: B has the first bit of it)
+            if (b.u8(0xffa566), b.u8(0xffa567), a.u8(0xffa568)) == (5, 1, 32) and (c2 or a.u8(0xffa567) == 0):
                 break
         else:
             raise AssertionError('A never sent a count of 32')

@@ -7,7 +7,7 @@ Needs: pip install capstone. usage: test_build.py [--arcade puyopuy2.zip]"""
 import json, os, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-import build
+import build, build_c2
 sys.path.insert(0, os.path.join(build.HERE, 'tools'))
 import c2map
 
@@ -24,6 +24,8 @@ def main():
            if m == 'dc.w' and not any(a <= pc < b for a, b in build.DATA)]
     assert not bad, 'undecodable words outside build.DATA: %s' % bad
     print('ok: %d external references, all accounted for' % len(found))
+    build_c2.build_c2(prog)       # C2 hooks match the stock program, nothing protected moved
+    print('ok: C2 build applies')
     try:
         code, syms = build.assemble()
     except SystemExit as e:
@@ -33,6 +35,10 @@ def main():
         return
     assert code == open(build.LINK_BIN, 'rb').read() and syms == json.load(open(build.LINK_SYMS)),         'src/link.bin is stale: run build.py --assemble'
     print('ok: link.bin matches link.s')
+    code, syms = build_c2.assemble()
+    assert code == open(build_c2.C2_BIN, 'rb').read() and syms == json.load(open(build_c2.C2_SYMS)), \
+        'src/c2link.bin is stale: run build_c2.py --assemble'
+    print('ok: c2link.bin matches c2link.s')
 
 
 if __name__ == '__main__':

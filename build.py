@@ -306,6 +306,7 @@ def assemble(src=os.path.join(HERE, 'src', 'link.s')):
     """link.s -> (code with zeroed tiles, symbols); needs m68k binutils"""
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(src, os.path.join(tmp, 'link.s'))
+        shutil.copy(os.path.join(HERE, 'src', 'wire.s'), tmp)   # .include'd
         for name, (_, size) in TILES.items():
             open(os.path.join(tmp, name), 'wb').write(bytes(size))
         syms = []

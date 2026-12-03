@@ -1,0 +1,10 @@
+{
+  "plugin": {
+    "name": "c2link",
+    "description": "Puyo Puyo 2 (Sega C2) CN2 link between two instances",
+    "version": "0.1.0",
+    "author": "puyo2mdlink",
+    "type": "plugin",
+    "start": "false"
+  }
+}
