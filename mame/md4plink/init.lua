@@ -42,7 +42,7 @@ end
 local function peer_reset(state)
 	v = { state = state, th = 1, drive = false, dval = 0, lastin = 1, phase = 4,
 		nib = 0, byte = 0, cnt = 0, credit = 0, outq = {}, inbuf = {},
-		frames = 0, deferred = false, idle_in = false }
+		frames = 0, deferred = false, idle_in = false, silent = 0 }
 end
 
 local function local_th() return (data >> 6) & 1 end
@@ -168,8 +168,11 @@ local function do_frame()
 			return
 		end
 		-- the arcade heartbeat arrives every 30 frames; silence = the other
-		-- instance is gone, so stop answering like an unplugged cable
-		v.silent = (#link.queue > 0) and 0 or (v.silent or 0) + 1
+		-- instance is gone, so stop answering like an unplugged cable. Counted from
+		-- the first peer data: after a one-sided drop the other console links up to
+		-- ~4 s later (its stall, then its quiet); its own watchdog bounds that wait.
+		if #link.queue > 0 then v.heard, v.silent = true, 0
+		elseif v.heard then v.silent = v.silent + 1 end
 		if v.silent > 240 then
 			log('peer silent for 4 s: cable unplugged')
 			link:reset()

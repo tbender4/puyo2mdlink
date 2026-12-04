@@ -56,7 +56,7 @@ assert(link, tostring(err) .. ' (set MD4PLINK_DIR to a new folder, or use bizhaw
 log('=== start side ' .. side .. (arcade and ' (C2)' or ' (MD)') .. ' ===')
 link:reset()
 
-local linked, silent = false, 0
+local linked, silent, heard = false, 0, false
 
 local function drop(why)
 	log('link down: ' .. why)
@@ -71,7 +71,7 @@ local function frame()
 	if not linked then
 		if st == ST_LINK then             -- our link_up ran: park the driver
 			wr8(L_STATE, ST_IDLE)
-			linked, silent = true, 0
+			linked, silent, heard = true, 0, false
 			log('link up as ' .. (side == 'A' and 'master' or 'slave'))
 		elseif ok and st == ST_MWAIT then
 			if side == 'A' then
@@ -89,8 +89,9 @@ local function frame()
 		wr8(L_STATE, ST_KILL)              -- vbl_kill: wire_drop, quiet, re-elect
 		return drop('journal')
 	end
-	-- the arcade heartbeat comes every 30 frames: 4 s of silence = unplugged
-	silent = (#link.queue > 0) and 0 or silent + 1
+	-- the arcade heartbeat comes every 30 frames: 4 s of silence = unplugged,
+	-- counted from the first peer data (as the MAME plugins)
+	if #link.queue > 0 then heard, silent = true, 0 elseif heard then silent = silent + 1 end
 	if silent > 240 then
 		wr8(L_STATE, ST_KILL)
 		return drop('peer silent for 4 s')
