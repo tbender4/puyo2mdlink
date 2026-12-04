@@ -34,12 +34,16 @@ BLOCKS = [
     (0x1911a, 0x19318),   # field summary producer, 3P/4P mini field drawing
     (0x0e24a, 0x0e28a),   # panel label descriptors and one tile (pc-relative data)
     (0x064b2, 0x065e8),   # settings task: master's piece table and level to the slave (slot 6)
+    (0x035c6, 0x03702),   # TEST MODE communication test screen loop and its status strings
+    (0x031a0, 0x031f8),   # its page text up to the arcade's button lines (comm_enter adds the MD's)
 ]
 DATA = [                  # tables inside the copied ranges (test_build: no dc.w elsewhere)
     (0x0d8ea, 0x0d95a),   # panel tile map
     (0x191aa, 0x191c2),   # mini field offsets
     (0x1926a, 0x192b2),   # mini field tile table
     (0x0e24a, 0x0e28a),   # panel labels
+    (0x0368c, 0x03702),   # communication test status strings
+    (0x031a0, 0x031f8),   # communication test page text
 ]
 GAPS = [
     (0x4db4, 0x4df0),     # match start: install the $d42c and $d504 tasks
@@ -73,6 +77,15 @@ PATCHES = [
     (0x5350, ('jsr', 'lv_init', 6)),
     (0x5422, ('jsr', 'lv_move', 12)),
     (0xd468, ('jsr', 'send_38', 8)),
+    # communication test: B resets the link (arcade: service button), Start exits (test button)
+    (0x365a, bytes.fromhex('0839000400ffa1ad')),
+    (0x3678, bytes.fromhex('02000080')),
+    (0x35f4, bytes.fromhex('00f9')),     # line 1 OK: the plain "OK" at $36ed, the MD has no CRC
+    (0x31bc, b'LINK'),                   # "BORD IS": no board on the MD, the line shows the link
+    (0x31f7, b'\xff'),                   # page text ends before the arcade's button lines
+    # arcade palette line 1 (green there) is red on the MD menu: its green is line 2
+    (0x31a3, b'2'), (0x36ee, b'2'),      # title, "OK"
+    (0x3638, bytes.fromhex('00c5')),     # TX / RX digits
 ]
 # Not spliced, by choice: $627e (arcade coin/attract screen). Hooks in link.s instead:
 # $7f0e carby_pos (the next aligned instruction is a pc-indexed table read), $6338
@@ -91,11 +104,14 @@ TARGET_FIX = {
     0xbd96: C2_RTS, 0x46a2: C2_RTS,   # bare rts stubs
     0x16ce: 'free_play',              # credit check: the MD has no coins
     0x1706: C2_RTS,                   # take a credit
+    0x3538: 0x2f9a,                   # test menu pad read: the MD options' own
+    0x18196: 'comm_reset',            # communication test reset: restart the link, stay on the screen
 }
 RELOC_FIX = {
     0x183bc: ('bra', ENTRY['link_restart']),   # beq $181ea: skip the link-down screen
     0x65b4: ('abs', 'slave_done'),             # slave's settings task end: refill the piece queues
     0x5042: ('bcc', 0xa164),                   # bcs.w $bd98: the MD's twin also clears $ffa026 first (pause off)
+    0x35e6: ('bsr', 0x14a4),                   # text call; aligned with dead MD code at $2fca
 }
 # code addresses stored as data: the $d42c task's state table ($ffa506), 16 entries, all
 # but state 11 an rts (C2 $e15a, MD $bb44)
@@ -125,7 +141,8 @@ def c2(addr):
     raise ValueError('C2 %x is not copied' % addr)
 
 
-C2_SYMS = {'c2_parser': 0x18386, 'c2_builder': 0x1853c, 'c2_settings': 0x64b2}
+C2_SYMS = {'c2_parser': 0x18386, 'c2_builder': 0x1853c, 'c2_settings': 0x64b2,
+           'c2_comm': 0x35c6, 'c2_comm_page': 0x31a0}
 
 def jsr(a):
     return b'\x4e\xb9' + struct.pack('>I', a)
@@ -161,6 +178,14 @@ def hooks(syms):
         (0x166c0, bytes.fromhex('000163e0'), struct.pack('>I', syms['vs_script'])),  # join-in script's goto 2P VS
         (0x653a, bytes.fromhex('7000103900ffa13002000003e708'), jsr(syms['carby_pos']) + bytes.fromhex('4e71') * 4),  # Carbuncle on the 4P bar
         (0x2862, bytes.fromhex('24416100ec10'), jsr(syms['option_page'])),  # GAME OPTION page: credit icon
+        # I/O TEST gets COMMUNICATION TEST as item 3; the secret BATTLE MODE moves to item 4, row 6
+        (0x26e4, bytes.fromhex('0c0200036400fcc6'), jmp(syms['io_select']) + bytes.fromhex('4e71')),
+        (0x282d, b'\x03', b'\x04'),               # I/O TEST items
+        (0x2dc2, bytes.fromhex('c536'), bytes.fromhex('c636')),   # BATTLE MODE value position
+        # left/right value table of I/O TEST, one entry per item: into dead MD code (the MD's
+        # cut-down copy of the arcade test loop, unreferenced) as item 4 needs a fifth entry
+        (0x2fc4, bytes.fromhex('4eb900008aec6100ffce103900ffa1ad020000f0'), bytes(16) + bytes.fromhex('48120001')),
+        (0x25b2, bytes.fromhex('067c'), bytes.fromhex('0a12')),   # lea $2c2e(pc) -> $2fc4
     ] + [(at, bytes.fromhex(old), jmp(c2(lo))) for lo, hi, at, ret, old in SPLICES]
 
 
@@ -251,6 +276,27 @@ CREDIT_ICON = ('###..#', '.##.#.', '..##..', '..##..', '.#.##.', '#..###', '....
 CREDIT_HANDLE = b'TBENDER95'
 CREDIT_ROW, CREDIT_COL = 26, 29
 OPTION_PAGES = 0x2882       # MD: longs, the GAME OPTION pages' text lists; entry 0 = the first page
+IO_ROW = 5                  # I/O TEST: COMMUNICATION TEST's row; BATTLE MODE goes one below
+
+
+def pad(at, lst):
+    """lst padded so the next entry starts on a word"""
+    return lst + b'\x00' if (at + len(lst)) & 1 else lst
+
+
+def io_list(md, at):
+    """I/O TEST's text list for address at, COMMUNICATION TEST added; then the BATTLE MODE line
+    (drawn from right after the list, $2876) a row lower. Returns (list, [(offset, MD source, n)])."""
+    src = struct.unpack_from('>I', md, OPTION_PAGES + 4)[0]
+    end = md.index(0xff, src)
+    bsrc = end + 1 + ((end + 1) & 1)           # BATTLE MODE: position word, text, ff
+    assert md[bsrc:bsrc + 2] == bytes([IO_ROW, 8]), 'unexpected BATTLE MODE line'
+    lst = pad(at, md[src:end] + b'\xfe')
+    lst = pad(at, lst + struct.pack('>H', 0x100 * IO_ROW + 8) + b'COMMUNICATION TEST\xff')
+    btext = md.index(0xff, bsrc + 2) - (bsrc + 2)
+    copies = [(0, src, end - src), (len(lst) + 2, bsrc + 2, btext)]
+    lst += struct.pack('>H', 0x100 * (IO_ROW + 1) + 8) + md[bsrc + 2:bsrc + 2 + btext] + b'\xff'
+    return lst, copies
 
 
 def credit_tile():
@@ -408,6 +454,12 @@ def build(md, prog):
     assert all(b == 0xff for b in rom[at:at + len(credits)]), 'no room for the options credit'
     rom[at:at + len(credits)] = credits
     struct.pack_into('>I', rom, OPTION_PAGES, at)
+    at += len(credits) + ((at + len(credits)) & 1)
+    io, _ = io_list(md, at)
+    assert all(b == 0xff for b in rom[at:at + len(io)]), 'no room for the I/O TEST list'
+    rom[at:at + len(io)] = io
+    assert struct.unpack_from('>I', rom, OPTION_PAGES + 4)[0] == 0x29d0
+    struct.pack_into('>I', rom, OPTION_PAGES + 4, at)
     for addr, old, new in hooks(syms):
         assert rom[addr:addr + len(old)] == old, 'unexpected bytes at %x' % addr
         rom[addr:addr + len(new)] = new
@@ -427,6 +479,8 @@ def bps_patch(md, prog, rom):
               for lo, hi, at, _ in layout() for i in range(hi - lo) if rom[at + i] == prog[lo + i]}
     src, at = struct.unpack_from('>I', md, OPTION_PAGES)[0], struct.unpack_from('>I', rom, OPTION_PAGES)[0]
     copies.update((at + i, src + i) for i in range(md.index(0xff, src) - src))   # credit_list's MD text
+    at = struct.unpack_from('>I', rom, OPTION_PAGES + 4)[0]
+    copies.update((at + o + i, s + i) for o, s, n in io_list(md, at)[1] for i in range(n))   # I/O TEST's MD text
     patch = bps.encode(base, rom, copies)
     out = io.BytesIO()
     bps.apply(base, patch, out)

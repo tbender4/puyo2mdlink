@@ -80,6 +80,15 @@ This was developed with a console-friendly experience in mind.
 - LINK LOST is shown when a cable is pulled, a console is reset, or the other console fails to join
 - The console then restarts
 
+### Communication Test
+
+- OPTIONS > I/O TEST > COMMUNICATION TEST: port of the arcade TEST MODE's communication check
+- LINK IS and LOOP IS show OK once the consoles are linked
+
+| Where it is | Two linked consoles |
+|---|---|
+| ![I/O TEST](screenshots/comm_menu.png) | ![COMMUNICATION TEST](screenshots/comm_linked.png) |
+
 ## In-Game Screenshots
 
 ![KO](screenshots/ko.png)

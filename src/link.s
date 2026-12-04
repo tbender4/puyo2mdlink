@@ -445,6 +445,48 @@ option_page:
 	movem.l	(sp)+,d0/a0
 2:	jmp	0x1476			| the MD's text routine; returns to $2868
 
+| MD $26e4 (cmpi.b #3,d2; bcc $23b0), I/O TEST select, d2 = item 1-4: INPUT TEST,
+| SOUND TEST as before, 3 = COMMUNICATION TEST, 4 = the secret BATTLE MODE (no select)
+io_select:
+	cmpi.b	#3,d2
+	bcs	1f
+	bne	2f
+| C2 TEST MODE's communication test (copied loop c2_comm, C2 $35c6), entered as the MD
+| enters INPUT TEST ($26ec-$2728); Start leaves through $2534 to I/O TEST, cursor on item 3
+	moveq	#0x52,d0
+	jsr	0x1b1b8			| sound
+	move.b	d2,0xd(a0)
+	andi.b	#0x7f,6(a0)		| cursor sprite off
+	move.w	#0x8500,d0		| clear as $283a
+	move.w	#0xc000,d1
+	move.w	#0x800,d2
+	jsr	0x10ec
+	move.w	#0xc000,d2
+	lea	c2_comm_page,a2		| C2 $31a0, the arcade's page up to its button lines
+	jsr	0x1476
+	lea	comm_foot,a2
+	jsr	0x1476
+	jmp	c2_comm
+1:	jmp	0x26ec
+2:	jmp	0x23b0
+
+| C2 $18196 from the communication test (B): restart the link, as the arcade restarts the
+| board handshake. tasks_reset leaves a0 = TCB_RX; the scheduler walks on from a0 ($89d6).
+comm_reset:
+	move.l	a0,-(sp)
+	bsr	link_restart
+	movea.l	(sp)+,a0
+	jmp	0x23b0			| rts: next frame resumes after the loop's yield
+
+	.even
+comm_foot:
+	dc.w	0x0c04
+	.ascii	"^2RESET BY B BUTTON\xfe"
+	.even
+	dc.w	0x0d04
+	.ascii	"^2PUSH START BUTTON TO EXIT\xff"
+	.even
+
 credit_tile:
 	.incbin	"credit.bin"
 
