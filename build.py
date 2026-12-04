@@ -481,6 +481,9 @@ def bps_patch(md, prog, rom):
     copies.update((at + i, src + i) for i in range(md.index(0xff, src) - src))   # credit_list's MD text
     at = struct.unpack_from('>I', rom, OPTION_PAGES + 4)[0]
     copies.update((at + o + i, s + i) for o, s, n in io_list(md, at)[1] for i in range(n))   # I/O TEST's MD text
+    item = b'COMMUNICATION TEST'
+    o, s = rom.index(item, at), prog.index(item)
+    copies.update((o + i, len(md) + (s + i) // 2 + half * ((s + i) & 1)) for i in range(len(item)))   # its new item
     patch = bps.encode(base, rom, copies)
     out = io.BytesIO()
     bps.apply(base, patch, out)
