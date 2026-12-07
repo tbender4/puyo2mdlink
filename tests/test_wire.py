@@ -260,7 +260,7 @@ def main():
     arc = sys.argv[sys.argv.index('--arcade') + 1] if '--arcade' in sys.argv else build.ARCADE_ZIP
     c2 = '--c2' in sys.argv
     if c2:
-        rom = bytes(build_c2.build_c2(build.arcade_program(arc)))
+        rom = bytes(build_c2.build_c2(build.arcade_program(arc))[0])
         syms = json.load(open(build_c2.C2_SYMS))
     else:
         rom, syms = build.build(open(md, 'rb').read(), build.arcade_program(arc))

@@ -311,14 +311,12 @@ def credit_tile():
     return tile(g, 0, 0)
 
 
-def credit_list(md, at):
-    """the first options page's text list, copied for address at with the credit line added"""
-    src = struct.unpack_from('>I', md, OPTION_PAGES)[0]
-    lst = bytearray(md[src:md.index(0xff, src)]) + bytes([0xfe])
-    if (at + len(lst)) & 1:     # entries start on a word
-        lst.append(0)
-    lst += struct.pack('>H', 0x80 * CREDIT_ROW + 2 * CREDIT_COL) + b'^3' + bytes([0xf4]) + b'^3' + CREDIT_HANDLE + bytes([0xff])
-    return bytes(lst)
+def credit_list(prog, list_ptr, at, row=CREDIT_ROW, col=CREDIT_COL, icon=0xf4):
+    """the menu text list the long at list_ptr points to, copied for address at with the credit
+    line added (icon: the text byte that draws the icon tile; the MD and C2 menus share the format)"""
+    src = struct.unpack_from('>I', prog, list_ptr)[0]
+    lst = pad(at, bytes(prog[src:prog.index(0xff, src)]) + b'\xfe')
+    return lst + struct.pack('>H', 0x80 * row + 2 * col) + b'^3' + bytes([icon]) + b'^3' + CREDIT_HANDLE + b'\xff'
 
 
 def run_tool(tool, args, cwd):
@@ -450,7 +448,7 @@ def build(md, prog):
     rom[BASE:BASE + len(code)] = code
     rom[C2_BASE:end] = blocks
     at = end + (end & 1)
-    credits = credit_list(md, at)
+    credits = credit_list(md, OPTION_PAGES, at)
     assert all(b == 0xff for b in rom[at:at + len(credits)]), 'no room for the options credit'
     rom[at:at + len(credits)] = credits
     struct.pack_into('>I', rom, OPTION_PAGES, at)

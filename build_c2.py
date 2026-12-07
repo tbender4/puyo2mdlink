@@ -54,6 +54,35 @@ def hooks(syms):
     ]
 
 
+# Credit in TEST MODE's TEST SYSTEM menu, where puyopuy2e puts its second credit line: the X icon
+# then the handle at row 22, column 29. The menu's graphics list (bank $80000, word 28 of its
+# offset table) loads the colour bars at tile $500; a copy of it in the bank's free space also
+# loads the icon to tile $518 (text byte $98), as a literal-only LZ stream.
+MENU_LIST = 0x2b2c          # long: the TEST SYSTEM text list
+GFX_BANK, GFX_SLOT, GFX_FREE = 0x80000, 0x80038, 0x8ef60
+CREDIT_ROW, CREDIT_COL = 22, 29
+
+
+def credit(prog, at):
+    """the TEST SYSTEM list copied to at with the credit line, and the icon's graphics list.
+    Returns {changed address: stock address it copies} (the copied menu text, for the BPS)."""
+    src = struct.unpack_from('>I', prog, MENU_LIST)[0]
+    n = prog.index(0xff, src) - src
+    lst = build.credit_list(prog, MENU_LIST, at, CREDIT_ROW, CREDIT_COL, 0x98)
+    assert all(b == 0xff for b in prog[at:at + len(lst)]) and at + len(lst) <= END, 'no room for the menu credit'
+    prog[at:at + len(lst)] = lst
+    struct.pack_into('>I', prog, MENU_LIST, at)
+    old = GFX_BANK + struct.unpack_from('>H', prog, GFX_SLOT)[0]
+    assert prog[old + 6:old + 8] == b'\xff\xff', 'unexpected menu graphics list'
+    tile = build.credit_tile()
+    gfx = prog[old:old + 6] + bytes([0xc0, 0]) + struct.pack('>HH', 0x18 * 32, (GFX_FREE + 14) & 0xffff) \
+        + b'\xff\xff' + bytes([len(tile)]) + tile + b'\x00'
+    assert all(b == 0xff for b in prog[GFX_FREE - 1:GFX_FREE + len(gfx) + 1]), 'menu graphics: no room'
+    prog[GFX_FREE:GFX_FREE + len(gfx)] = gfx
+    struct.pack_into('>H', prog, GFX_SLOT, GFX_FREE & 0xffff)
+    return {at + i: src + i for i in range(n)}
+
+
 def update_checksums(prog):
     """16-bit EPROM checksums at $1f8 (IC32) and $1fa (IC31), for TEST MODE's memory test
     (puyopuy2e tools/build.py)"""
@@ -75,13 +104,17 @@ def build_c2(prog):
     for addr, old, new in hk:
         assert prog[addr:addr + len(old)] == old, 'unexpected bytes at %x' % addr
         prog[addr:addr + len(new)] = new
+    at = BASE + len(code) + (len(code) & 1)
+    copies = credit(prog, at)
     update_checksums(prog)
     # Nothing else may change: the protection check ($18824-$1889a, its tables) and the
     # anti-tamper check ($1b090) must stay byte-identical, or garbage silently turns off.
-    allowed = {a + i for a, _, new in hk for i in range(len(new))} | set(range(0x1f8, 0x1fc))
+    allowed = {a + i for a, _, new in hk for i in range(len(new))} | set(range(0x1f8, 0x1fc)) \
+        | set(range(at, END)) | set(range(MENU_LIST, MENU_LIST + 4)) | {GFX_SLOT, GFX_SLOT + 1} \
+        | set(range(GFX_FREE, GFX_FREE + 64))
     assert all(stock[i] == prog[i] for i in range(len(prog))
                if not (BASE <= i < BASE + len(code) or i in allowed)), 'a byte outside the hooks changed'
-    return prog
+    return prog, copies
 
 
 def chips(prog):
@@ -103,7 +136,7 @@ def main():
         print('wrote', C2_BIN, 'and', C2_SYMS, '(%d bytes)' % len(code))
         return
     stock = arcade_program(a.arcade)
-    prog = build_c2(stock)
+    prog, copies = build_c2(stock)
     os.makedirs(a.out, exist_ok=True)
     new = chips(prog)
     for name, data in new.items():
@@ -118,8 +151,9 @@ def main():
         import bps
         old, new = chips(stock), chips(prog)
         with zipfile.ZipFile(a.bps, 'w', zipfile.ZIP_DEFLATED) as z:
-            for name in old:
-                patch = bps.encode(old[name], new[name])
+            for odd, name in enumerate(old):
+                half = {t // 2: f // 2 for t, f in copies.items() if t & 1 == f & 1 == odd}   # the copied menu text
+                patch = bps.encode(old[name], new[name], half)
                 buf = io.BytesIO()
                 bps.apply(old[name], patch, buf)
                 assert buf.getvalue() == new[name], 'BPS round trip failed: ' + name
