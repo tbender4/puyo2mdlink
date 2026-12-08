@@ -34,6 +34,14 @@ Wire by the numbers moulded on the plugs.
 ## Use
 Plug in with both consoles off. The first console to boot is the master (players 1/2).
 
+## First test: one console off
+With the cable fitted and the other console **off**, power one console and leave its mode menu
+cursor on 2P for 30 s. No LINK sign should appear (it needs the link up, `link_menu`,
+`src/link.s:1082-1083`), and no coin chime should play (it plays at every link up). If either
+shows, TR reads low (the off console holds it low, or it floats: repeat with the cable
+unplugged to tell which), the election reads that as a peer, and `src/wire.s` needs a fix
+(untested).
+
 ## Sources
 - [Plutiedev, I/O port pinout](https://plutiedev.com/io-pinout): mirrored EXT numbering, no 330 ohm on EXT TH/TR
 - [ConsoleMods, Genesis connector pinouts](https://consolemods.org/wiki/Genesis:Connector_Pinouts): controller-port numbering

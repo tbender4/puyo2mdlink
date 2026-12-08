@@ -96,6 +96,7 @@
 	clr.b	L_PULL
 	clr.b	L_PADS
 	clr.b	L_CURSOR
+	st	L_CHIME			| waitvbl_hook plays the arcade coin chime
 	.endm
 	.macro	HINT_EXIT
 	rte
@@ -136,7 +137,14 @@ waitvbl_hook:
 	tst.w	0xffa060
 	beq	1b
 	clr.w	0xffa060
-	move.l	(sp)+,d7
+	tst.b	L_CHIME			| link up: the arcade coin chime ($66, unused by the MD),
+	beq	2f			| queued from the main loop as the game does ($1b1b8 is not
+	clr.b	L_CHIME			| interrupt safe)
+	move.l	d0,-(sp)
+	moveq	#0x66,d0
+	jsr	0x1b1b8
+	move.l	(sp)+,d0
+2:	move.l	(sp)+,d7
 	rts
 
 vbl_hook:
@@ -625,6 +633,7 @@ cursor_send:
 | leaving linked play. Decision on slot 10: $1a rematch, $2a game over. The
 | slave forwards its presses on slot 4 and holds its timer until then.
 	.equ	RXSLOT10, 0xffa7b4
+	.equ	L_CHIME,  0xffa575	| link came up: chime pending
 	.equ	L_LEAVE,  0xffa574	| leave linked 4P once the mailbox is empty
 match_end_input:
 	move.b	PADS1,d0
