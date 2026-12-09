@@ -70,7 +70,7 @@ This was developed with a console-friendly experience in mind.
 
 ### Match rules
 
-- Linked games use the master console's GAME OPTION settings, like local 2P VS
+- Linked games use the master console's GAME OPTION settings like local 2P VS. Choose between:
   - SENSYU (the default): 2P BATTLE COUNT 3 means first to 2 round for *any* player wins
   - POINT: each round ranks the players (10, 6, 3, 0 points); the most points wins
 - Rematch or game over is decided once, by the master, for both consoles
@@ -106,17 +106,20 @@ Patching the game requires both the original Mega Drive and Arcade C2 ROM files.
 prerequisite of preparing an intermediate `base.bin` made from both ROMs. The structure is
 the Mega Drive `Puyo Puyo 2 (Japan) (v1.1).md` appended with the binary data of `epr-17241.ic32` and
 `epr-17240.ic31` from the arcade `puyopuy2` zip. The patch applies to `base.bin`, not to the Mega
-Drive ROM directly, because the arcade code the link needs is copied out of `base.bin`.
+Drive ROM directly, because the code the link needs is copied out of the original arcade ROMs.
+The resulting file has a CRC32 of `6a05173b`.
 
 For convenience, `patch.sh` (Linux, macOS) and `patch.ps1` (Windows) make `base.bin` and apply
 the patch in one step (they are also in `tools/` in this repository). Put them, the patch and
 both ROMs in one folder and run:
 
 ```sh
+# Linux / macOS
 sh patch.sh "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-rcN.bps
 ```
 
 ```powershell
+# Windows PowerShell
 powershell -ExecutionPolicy Bypass -File .\patch.ps1 "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-rcN.bps
 ```
 
@@ -124,6 +127,18 @@ The output is `Puyo Puyo 2 (Japan) (v1.1) [4P Link].md` next to the Mega Drive R
 
 If you prefer another patching tool, you can still export `base.bin` with either script using the
 switch `--base-only` (`-BaseOnly` in PowerShell). Then apply the `.bps` patch to it.
+
+To make `base.bin` without the patch scripts:
+```sh
+# Linux / macOS:
+unzip -j puyopuy2.zip epr-17241.ic32 epr-17240.ic31
+cat "Puyo Puyo 2 (Japan) (v1.1).md" epr-17241.ic32 epr-17240.ic31 > base.bin
+```
+
+```powershell
+# Windows (Command Prompt):
+copy /b "Puyo Puyo 2 (Japan) (v1.1).md" + epr-17241.ic32 + epr-17240.ic31 base.bin
+```
 
 ## Build From Source
 
@@ -145,7 +160,7 @@ The output is `out/puyo2_link.md`. To use ROMs elsewhere or another output name:
 
 ### Generating the release patch
 For releases, use `--bps` to write the patch described in [Patching](#patching) to
-`out/puyo2mdlink.bps` (CI publishes it as `puyo2mdlink-rcN.bps`; N goes up when the patch changes).
+`out/puyo2mdlink.bps`.
 
 ### A note on the 68000 code
 The link code in `src/link.s` is already assembled into `src/link.bin` and
