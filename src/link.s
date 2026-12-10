@@ -98,6 +98,7 @@
 	clr.b	L_CURSOR
 	clr.b	L_KEEP			| a press kept before a drop or soft reset
 	st	L_CHIME			| waitvbl_hook plays the arcade coin chime
+	bset	#7,REQFLAGS		| a header at once: the other console gets our status (pads)
 	.endm
 	.macro	HINT_EXIT
 	rte
@@ -792,31 +793,29 @@ send_4c_slave:
 | dropped (unplug, the other console reset or switched off). The same when the
 | other console has not been in linked 4P for 8 s (status bit 1, sent in every
 | packet header): it never joined or left. lost_screen then restarts the console.
-| It also keeps status bits 3 and 5 for the pause gates (below), and bits 6-7 =
-| this console's pads, for the other console's menu sign. A change goes out at
-| once and the heartbeat repeats it. The arcade's bits 0, 2, 4 (set once at link
-| up, $124360) are read by nothing on the MD; the arcade's 6 is ours from then on.
+| It writes the whole status byte (the arcade's lobby bits are not built, see
+| build.py TARGET_FIX): bit 1 linked, 3 paused, 5 may pause (the pause gates,
+| below), 6-7 this console's pads (the other console's menu sign). A change goes
+| out at once, and every header repeats it.
 	.equ	L_ALONE,  0xffa7d0	| word: frames in linked 4P without the other console
 	.equ	ST_LOCAL, 0xffa513	| status byte this console sends
 	.equ	ST_PEER,  0xffa517	| the other console's
 lost_check:
 	move.b	ST_PEER,L_PPREV		| for the pause gates next frame
-	move.b	ST_LOCAL,d1
-	andi.b	#0x15,ST_LOCAL		| bits 1, 3, 5: linked, paused, may pause; 6-7: pads
-	bsr	pads_now		| on any screen: the other console's menu sign shows them
-	lsl.b	#6,d0
-	or.b	d0,ST_LOCAL
+	bsr	pads_now
+	lsl.b	#6,d0			| bits 6-7: pads, on any screen (the other console's menu sign)
 	cmpi.b	#4,0xffa142
 	bne	7f
-	bset	#1,ST_LOCAL
+	bset	#1,d0			| linked
 	cmpi.b	#8,0xffa025		| the MD's pause ($ff running)
 	bne	3f
-	bset	#3,ST_LOCAL
+	bset	#3,d0			| paused
 3:	tst.b	0xffa026
 	beq	7f
-	bset	#5,ST_LOCAL
-7:	cmp.b	ST_LOCAL,d1
+	bset	#5,d0			| may pause
+7:	cmp.b	ST_LOCAL,d0
 	beq	4f
+	move.b	d0,ST_LOCAL
 	bset	#7,REQFLAGS		| changed: send it now, not at the next heartbeat
 4:	cmpi.b	#4,0xffa142
 	bne	6f

@@ -29,7 +29,6 @@ C2_RTS = BASE + 24         # 'rts' after the entry table
 # (MD jmp out, C2 code, jmp back) and the relocations into c2data.py.
 BLOCKS = [
     (0x18386, 0x186e0),   # RX parser loop, packet builder, ring helpers, attack accumulators
-    (0x1afd6, 0x1b04c),   # local status byte for the heartbeat
     (0x0d42c, 0x0da74),   # in-match link tasks ($d42c control, $d504 panel), attack packets
     (0x1911a, 0x19318),   # field summary producer, 3P/4P mini field drawing
     (0x0e24a, 0x0e28a),   # panel label descriptors and one tile (pc-relative data)
@@ -96,6 +95,7 @@ PAD_OK = set()   # C2 joypad reads checked by hand (arcade and MD pad bits diffe
 TARGET_FIX = {
     0x181ea: ENTRY['link_restart'],   # C2 restarts the mailbox handshake
     0x18812: C2_RTS,                  # an rts after the C2 pump
+    0x1afdc: C2_RTS,                  # status bits for the arcade lobby (cut from the MD); lost_check owns the byte
     0x1a788: 0,                       # link-down screen script; unreachable, see RELOC_FIX
     0x0e0e: 0xed2,                    # DMA queue (matched by bytes)
     0x1f374: 0x1b1b8,                 # sound call (81 of 82 call sites agree)

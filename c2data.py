@@ -22,7 +22,7 @@ SPLICES = [
 
 # RELOCS: (C2 instruction, kind, target); target = MD address or ('c2', C2 address)
 RELOCS = [
-    (0x18386, 'abs', ('c2', 0x1afdc)),  # C2 target $1afdc
+    (0x18386, 'abs', 0x120018),  # C2 target $1afdc
     (0x1838c, 'abs', 0x8aec),  # C2 target $a506
     (0x183bc, 'bra', 0x120014),  # fixed by hand
     (0x183c0, 'abs', 0x0),  # C2 target $1a788
