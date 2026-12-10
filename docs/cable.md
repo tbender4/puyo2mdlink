@@ -1,47 +1,75 @@
 # Link cable
 
-Joins two Model 1 Mega Drives by their rear EXT ports (all Japanese Mega Drives; US Genesis
-Model 1 V6.5 and later lack the port).
+Two Model 1 Mega Drives are joined by a cable between their rear EXT ports. The port is found on
+all Japanese Mega Drives and on US Genesis Model 1 boards up to V6.0; V6.5 and later boards lack it.
 
-## Parts
-- 2 x DE-9 male plugs
-- 6 x 330 ohm resistors
-- 6-core cable, 2 m at most
+The EXT port is a DB-9 connector with very little clearance around its flange. Even so, the pins
+of a modular DB-9 to RJ45 adapter fit, and two such adapters make the cable.
 
 ## Wiring
 
-| Signal A | | Signal B |
+Every pin connects straight through except TH and TR, which cross over.
+
+| Console A | | Console B |
 |---|---|---|
 | D0-D3 | 330 ohm each | D0-D3 |
 | TH | 330 ohm | TR |
 | TR | 330 ohm | TH |
 | GND | direct | GND |
 
-Leave +5V and TL unconnected; never join the two +5V pins. The resistors protect a console
-that is off while the other is on (the EXT port lacks the controller ports' 330 ohm on TH/TR).
+Leave +5V and TL unconnected; never join the two +5V pins. The EXT port lacks the 330 ohm
+resistors the controller ports have, so the cable adds one to each signal line to protect the
+consoles.
 
-## Pin numbers
-Sources disagree, so measure one console first: GND has 0 ohm to the console's ground, +5V
-reads 5 V with the console on.
+## Build: two DB-9 to RJ45 adapters
 
-| Signal | D0 | D1 | D2 | D3 | +5V | TL | TH | GND | TR |
+An example of the modular adapter:
+
+![DB-9 to RJ45 adapter](../screenshots/db9_rj45_adapter.jpg)
+
+### Parts
+- 2 x [DB-9 male to RJ45 adapters](https://www.microcenter.com/product/216014/qvs-db-9-male-to-rj-45-female-serial-terminal-modular-adapter-white)
+- 6 x [330 ohm resistors](https://www.digikey.com/en/products/detail/yageo/CFR-25JB-52-330R/1636)
+- An Ethernet cable
+
+The adapter linked above colours its wires by RJ45 pin as follows:
+
+| RJ45 pin | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Wire | Blue | Orange | Black | Red | Green | Yellow | Brown | White |
+
+In one adapter, cut every wire except Yellow and White and solder a 330 ohm resistor in series.
+Leave the other adapter unmodified.
+
+Insert each wire by the pin number on the EXT connector:
+
+| Pin | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
 |---|---|---|---|---|---|---|---|---|---|
-| Controller-port numbering | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
-| Mirrored numbering | 5 | 4 | 3 | 2 | 1 | 9 | 8 | 7 | 6 |
+| Signal | +5V | D3 | D2 | D1 | D0 | TR | GND | TH | TL |
+| Adapter A | empty | Green | Red | Orange | **Blue** | **Brown** | Yellow | Black | empty |
+| Adapter B | empty | Green | Red | Orange | **Blue** | **Black** | Yellow | Brown | empty |
 
-Wire by the numbers moulded on the plugs.
+The same, looking at the console's EXT port (5-hole row on top):
+
+```
+Adapter A
+ top row:     5 Blue   4 Orange   3 Red     2 Green   1 (empty)
+              D0       D1         D2        D3        +5V
+ bottom row:      9 (empty)  8 Black   7 Yellow   6 Brown
+                  TL         TH        GND        TR
+
+Adapter B
+ top row:     5 Blue   4 Orange   3 Red     2 Green   1 (empty)
+              D0       D1         D2        D3        +5V
+ bottom row:      9 (empty)  8 Brown   7 Yellow   6 Black
+                  TL         TH        GND        TR
+```
+
+Apart from the resistors, the two adapters differ only in Black and Brown, which swap TH and TR.
+That swap is the cable's crossover.
 
 ## Use
-Plug in with both consoles off. The first console to boot is the master (players 1/2).
+Plug in with both consoles off. The first console to boot becomes the master (players 1 and 2).
 
-## First test: one console off
-With the cable fitted and the other console **off**, power one console and leave its mode menu
-cursor on 2P for 30 s. No LINK sign should appear (it needs the link up, `link_menu`,
-`src/link.s:1082-1083`), and no coin chime should play (it plays at every link up). If either
-shows, TR reads low (the off console holds it low, or it floats: repeat with the cable
-unplugged to tell which), the election reads that as a peer, and `src/wire.s` needs a fix
-(untested).
-
-## Sources
-- [Plutiedev, I/O port pinout](https://plutiedev.com/io-pinout): mirrored EXT numbering, no 330 ohm on EXT TH/TR
-- [ConsoleMods, Genesis connector pinouts](https://consolemods.org/wiki/Genesis:Connector_Pinouts): controller-port numbering
+## Source
+- [Plutiedev, I/O port pinout](https://plutiedev.com/io-pinout#ext-port)

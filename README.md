@@ -211,7 +211,9 @@ A PowerShell script is provided to play this game over two instances of BizHawk:
 
 ## Real hardware
 
-Untested so far. Please refer to: [docs/cable.md](docs/cable.md)
+Works on two Model 1 consoles. See this page for creating a cable: [docs/cable.md](docs/cable.md).
+
+The Sega C2 backport build is untested.
 
 ## Test
 
