@@ -19,7 +19,7 @@ ARCADE_ZIP = os.path.join(HERE, 'puyopuy2.zip')
 MD_CRC = 0x25b7b2aa
 CHIPS = (('epr-17241.ic32', 0x1cad1149), ('epr-17240.ic31', 0xbeecf96d))   # arcade program, even/odd bytes
 BASE = 0x120000            # link code; puyopuy2e uses 0x110000-0x118000
-C2_BASE = 0x124000         # copied arcade blocks
+C2_BASE = 0x126000         # copied arcade blocks (the original ROM is free to 0x180000)
 ENTRY = {name: BASE + 4 * i for i, name in enumerate(
     ('boot', 'waitvbl', 'vbl', 'tasks_pre', 'tasks_post', 'link_restart'))}
 C2_RTS = BASE + 24         # 'rts' after the entry table
@@ -195,7 +195,7 @@ def hooks(syms):
 # in the MD's own 8x8 text font (white 15, its own edge 1). Tiles in the order of the sign's
 # sprite list: two 4x2 sprites then a 3x2, each column-major.
 # One state per text and player count 2-4 (both consoles' pads), in link_menu's order.
-SIGN_TEXT = ("^ %dP LINK", "%dP WAITING", "%dP READY!")
+SIGN_TEXT = ("^ %dP LINK", "%dP WAITING", "%dP READY!", "%dP JOIN!")
 # '^' in SIGN_TEXT: the mode menu's arrow (LZ stream 0xfbf8f, tiles 0-1 rows 2-13: 8 x 12,
 # pointing left; the menu flips it) turned to point up, 12 x 8; outline 1, fill made 15
 ARROW_STREAM = 0xfbf8f

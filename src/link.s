@@ -794,8 +794,8 @@ send_4c_slave:
 | other console has not been in linked 4P for 8 s (status bit 1, sent in every
 | packet header): it never joined or left. lost_screen then restarts the console.
 | It writes the whole status byte (the arcade's lobby bits are not built, see
-| build.py TARGET_FIX): bit 1 linked, 3 paused, 5 may pause (the pause gates,
-| below), 6-7 this console's pads (the other console's menu sign). A change goes
+| build.py TARGET_FIX): bit 1 linked, 3 paused, 4 joinable 1P game (join_check),
+| 5 may pause (the pause gates, below), 6-7 this console's pads (the other console's menu sign). A change goes
 | out at once, and every header repeats it.
 	.equ	L_ALONE,  0xffa7d0	| word: frames in linked 4P without the other console
 	.equ	ST_LOCAL, 0xffa513	| status byte this console sends
@@ -804,6 +804,10 @@ lost_check:
 	move.b	ST_PEER,L_PPREV		| for the pause gates next frame
 	bsr	pads_now
 	lsl.b	#6,d0			| bits 6-7: pads, on any screen (the other console's menu sign)
+	tst.b	L_JOINOK		| join_check ran this frame: a 1P game that can be pulled in
+	beq	5f
+	bset	#4,d0
+5:	clr.b	L_JOINOK
 	cmpi.b	#4,0xffa142
 	bne	7f
 	bset	#1,d0			| linked
@@ -953,7 +957,8 @@ start_pressed:
 
 | Mode menu, linked: on the 2P Carbuncle, Up/Down toggles LINK; a sign over it
 | (link_sign) shows (up arrow) nP LINK, then nP WAITING or nP READY! as the
-| other console is ready (slot 5: $15 ready, $35 not). Only the master
+| other console is ready (slot 5: $15 ready, $35 not); nP JOIN! instead of
+| WAITING when the other console is in a 1P game A pulls in (its status bit 4). Only the master
 | starts (A on either console; the slave asks with $55): it sends $25 and starts
 | when the slave accepts ($45, confirming itself) and not if it refuses ($65),
 | so starts never cross and neither console starts alone. n = pads on both
@@ -973,6 +978,7 @@ start_pressed:
 	.equ	L_SENT,   0xffa57f	| last ready state sent ($15 / $35)
 	.equ	L_SIGNTCB, 0xffa7c4	| the sign's task (not $ffa55c: the C2 parser, $18514, puts result packets at $ffa54f-5f)
 | $ffa7c4-$ffa7d5: free in C2 and MD
+	.equ	L_JOINOK, 0xffa7c8	| join_check ran this frame (lost_check clears it)
 	.equ	L_PROBE1, 0xffa7c9	| pad_probe: port 1 TH-low bits 2-3, 0 = a pad is plugged in
 	.equ	L_PROBE2, 0xffa7ca	| port 2
 	.equ	L_MINE,   0xffa7cb	| this console's pads: bit 0 port 1, bit 1 port 2
@@ -1168,10 +1174,14 @@ link_menu:
 	moveq	#1,d0
 	move.b	RXSLOT5,d4
 	cmpi.b	#0x35,d4		| anything but "not ready" from the other console
-	beq	10f
+	beq	12f
 	tst.b	d4
-	beq	10f
+	beq	12f
 	moveq	#2,d0
+	bra	10f
+12:	btst	#4,ST_PEER		| not ready but in a 1P game A pulls in: JOIN!
+	beq	10f
+	moveq	#3,d0
 10:	mulu	#3,d0			| state = text * 3 + players - 2
 	move.b	L_MINE,d4
 	bsr	pads_n
@@ -1230,6 +1240,7 @@ pads_now:
 | whose goto now takes vs_script). L_PULL: answered, waiting for the $95; tasks_post
 | expires it. The title demo never reaches this check, so it is not pulled in.
 join_check:
+	st	L_JOINOK		| lost_check: status bit 4 this frame
 	tst.b	LINKFLAG
 	bpl	9f
 	move.b	RXSLOT5,d0

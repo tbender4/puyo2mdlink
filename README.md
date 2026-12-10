@@ -29,10 +29,11 @@ This was developed with a console-friendly experience in mind.
 
 - On the 2P Carbuncle (ふたりでぷよぷよ) in the mode menu, Up / Down toggles LINK mode
 - The sign shows LINK, then WAITING (for the other console), then READY!
+- It shows JOIN! instead of WAITING when the other console is in a 1P game: A pulls it in
 - Once both are ready, A on either console starts
 - With LINK off, 2P VS is the normal local game
 
-| Press Up to turn it on | Pressed A on one, waiting for other | Both joined |
+| Press Up to turn it on | Waiting for the other console | Both ready |
 |---|---|---|
 | ![LINK](screenshots/sign_link.png) | ![WAITING](screenshots/sign_waiting.png) | ![READY](screenshots/sign_4p.png) |
 
@@ -57,10 +58,10 @@ This was developed with a console-friendly experience in mind.
 
 ### Join-in
 
-- Start a linked game while the other console is in a 1P game, and that game gets the Mega
-  Drive's challenger banner (乱入されたよ), like the arcade's join-in
+- While the other console is in a 1P game, the sign shows JOIN!: press A, and that game gets
+  the Mega Drive's challenger banner (乱入されたよ), like the arcade's join-in
 
-| B gets the challenger banner |
+| A shows JOIN!, B gets the challenger banner |
 |---|
 | ![Join-in banner](screenshots/pull_banner.png) |
 
