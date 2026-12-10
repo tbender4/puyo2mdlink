@@ -96,6 +96,7 @@
 	clr.b	L_PULL
 	clr.b	L_PADS
 	clr.b	L_CURSOR
+	clr.b	L_KEEP			| a press kept before a drop or soft reset
 	st	L_CHIME			| waitvbl_hook plays the arcade coin chime
 	.endm
 	.macro	HINT_EXIT
@@ -791,14 +792,20 @@ send_4c_slave:
 | dropped (unplug, the other console reset or switched off). The same when the
 | other console has not been in linked 4P for 8 s (status bit 1, sent in every
 | packet header): it never joined or left. lost_screen then restarts the console.
-| It also keeps status bits 3 and 5 for the pause gates (below).
+| It also keeps status bits 3 and 5 for the pause gates (below), and bits 6-7 =
+| this console's pads, for the other console's menu sign. A change goes out at
+| once and the heartbeat repeats it. The arcade's bits 0, 2, 4 (set once at link
+| up, $124360) are read by nothing on the MD; the arcade's 6 is ours from then on.
 	.equ	L_ALONE,  0xffa7d0	| word: frames in linked 4P without the other console
 	.equ	ST_LOCAL, 0xffa513	| status byte this console sends
 	.equ	ST_PEER,  0xffa517	| the other console's
 lost_check:
 	move.b	ST_PEER,L_PPREV		| for the pause gates next frame
 	move.b	ST_LOCAL,d1
-	andi.b	#0xd5,ST_LOCAL		| bits 1, 3, 5: linked, paused, may pause
+	andi.b	#0x15,ST_LOCAL		| bits 1, 3, 5: linked, paused, may pause; 6-7: pads
+	bsr	pads_now		| on any screen: the other console's menu sign shows them
+	lsl.b	#6,d0
+	or.b	d0,ST_LOCAL
 	cmpi.b	#4,0xffa142
 	bne	7f
 	bset	#1,ST_LOCAL
@@ -951,8 +958,9 @@ start_pressed:
 | starts (A on either console; the slave asks with $55): it sends $25 and starts
 | when the slave accepts ($45, confirming itself) and not if it refuses ($65),
 | so starts never cross and neither console starts alone. n = pads on both
-| consoles: each menu message carries its console's pad mask as the argument,
-| and the $25 / $45 pair fixes the masks link_count turns into the players.
+| consoles, the other's from its status bits 6-7 (lost_check); each menu message
+| also carries the pad mask as the argument, and the $25 / $45 pair fixes the
+| masks link_count turns into the players.
 | A on a console whose peer is not ready pulls the peer in from a 1P game ($75;
 | join_check answers $85, this console commits with $95); no answer in 256 frames
 | gives up. Nothing reaches the menu while a start or pull is waiting.
@@ -966,7 +974,6 @@ start_pressed:
 	.equ	L_SENT,   0xffa57f	| last ready state sent ($15 / $35)
 	.equ	L_SIGNTCB, 0xffa7c4	| the sign's task (not $ffa55c: the C2 parser, $18514, puts result packets at $ffa54f-5f)
 | $ffa7c4-$ffa7d5: free in C2 and MD
-	.equ	L_RESEND, 0xffa7c8	| link_menu: frames to the next resend, * 4
 	.equ	L_PROBE1, 0xffa7c9	| pad_probe: port 1 TH-low bits 2-3, 0 = a pad is plugged in
 	.equ	L_PROBE2, 0xffa7ca	| port 2
 	.equ	L_MINE,   0xffa7cb	| this console's pads: bit 0 port 1, bit 1 port 2
@@ -1032,20 +1039,7 @@ link_menu:
 	jsr	0x1b1b8
 	movem.l	(sp)+,d1-d3/a0-a1
 2:	and.b	L_WANT,d3		| d3 = ready
-	addq.b	#4,L_RESEND		| every 64 frames the state again, for its pads: the other
-	bne	17f			| console may have missed them (not on this menu yet)
-	move.b	d1,d0
-	or.b	d2,d0
-	andi.b	#0xf0,d0		| not when a button needs the mailbox this frame
-	bne	17f
-	tst.b	L_GO
-	bne	17f
-	cmpi.b	#0x55,L_SENT		| a request stays as it is
-	beq	17f
-	cmpi.b	#0x75,L_SENT
-	beq	17f
-	clr.b	L_SENT
-17:	moveq	#0x35,d0		| tell the other console
+	moveq	#0x35,d0		| tell the other console
 	tst.b	d3
 	beq	3f
 	moveq	#0x15,d0
@@ -1183,7 +1177,8 @@ link_menu:
 	move.b	L_MINE,d4
 	bsr	pads_n
 	add.b	d4,d0
-	move.b	RXSLOT5+1,d4		| the other console's latest pads, at least one
+	move.b	ST_PEER,d4		| the other console's pads (status bits 6-7), at least one
+	lsr.b	#6,d4
 	bsr	pads_n
 	bne	23f
 	moveq	#1,d4
@@ -1216,6 +1211,11 @@ sign_load:
 
 | L_MINE = this console's pads (d0 too)
 pads_mine:
+	bsr	pads_now
+	move.b	d0,L_MINE
+	rts
+| d0 = this console's pads now
+pads_now:
 	moveq	#3,d0
 	tst.b	L_PROBE1
 	beq	1f
@@ -1223,8 +1223,7 @@ pads_mine:
 1:	tst.b	L_PROBE2
 	beq	2f
 	bclr	#1,d0
-2:	move.b	d0,L_MINE
-	rts
+2:	rts
 
 | MD $15e94, in the MD's join-in check (a 1P game that a pad could join): the other
 | console's menu asks to pull this one in ($75); answer $85 and join in on its $95,
