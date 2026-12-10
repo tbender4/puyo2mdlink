@@ -81,6 +81,7 @@ PATCHES = [
     (0x365a, bytes.fromhex('0839000400ffa1ad')),
     (0x3678, bytes.fromhex('02000080')),
     (0x35f4, bytes.fromhex('00f9')),     # line 1 OK: the plain "OK" at $36ed, the MD has no CRC
+    (0x35cc, ('jsr', 'comm_role', 6)),   # MD only: show MASTER / SLAVE each frame, then the pad read
     (0x31bc, b'LINK'),                   # "BORD IS": no board on the MD, the line shows the link
     (0x31f7, b'\xff'),                   # page text ends before the arcade's button lines
     # arcade palette line 1 (green there) is red on the MD menu: its green is line 2
@@ -394,7 +395,11 @@ def c2_blocks(prog, syms):
         if target not in veneers:
             veneers[target] = end + 6 * len(veneers)
         return veneers[target]
+    hooked = {a + i for a, new in PATCHES if isinstance(new, tuple)   # the jsr patch replaces these
+              for i in range(0, new[2], 2)}
     for addr, kind, target in list(RELOCS) + [(a, 'long', t) for a, t in LONGS]:
+        if addr in hooked:
+            continue
         o = c2(addr) - C2_BASE
         if isinstance(target, tuple):
             target = c2(target[1])

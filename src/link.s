@@ -486,6 +486,35 @@ comm_reset:
 	movea.l	(sp)+,a0
 	jmp	0x23b0			| rts: next frame resumes after the loop's yield
 
+| C2 $35cc (jsr $3538, the pad read) in the communication test loop, the first call of
+| each frame (frames resume after the yield at $35c6): draw this console's link role
+| (MD only), then the MD options' pad read.
+comm_role:
+	movem.l	d0-d7/a0-a6,-(sp)
+	lea	role_none,a2
+	move.b	LINKFLAG,d0
+	bpl	1f			| link down
+	lea	role_master,a2
+	cmpi.b	#0x81,d0
+	beq	1f
+	lea	role_slave,a2
+1:	move.w	#0xc000,d2
+	jsr	0x1476
+	movem.l	(sp)+,d0-d7/a0-a6
+	jmp	0x2f9a			| pad read (C2 $3538), returns to the loop
+
+	.even				| ^2 green as "OK", ^1 red (MD palettes)
+role_master:
+	dc.w	0x0908
+	.ascii	"^3CONSOLE IS ^2MASTER\xff"
+	.even
+role_slave:
+	dc.w	0x0908
+	.ascii	"^3CONSOLE IS ^2SLAVE \xff"
+	.even
+role_none:
+	dc.w	0x0908
+	.ascii	"^3CONSOLE IS ^1------\xff"
 	.even
 comm_foot:
 	dc.w	0x0c04

@@ -84,6 +84,7 @@ This was developed with a console-friendly experience in mind.
 
 - OPTIONS > I/O TEST > COMMUNICATION TEST: port of the arcade TEST MODE's communication check
 - LINK IS and LOOP IS show OK once the consoles are linked
+- CONSOLE IS shows MASTER (players 1/2) or SLAVE (players 3/4), or ------ while unlinked
 
 | Where it is | Two linked consoles |
 |---|---|
