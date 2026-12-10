@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RC numbering and previous-release lookup of tools/release.py (stdlib only, no network)."""
+"""Version numbering and previous-release lookup of tools/release.py (stdlib only, no network)."""
 import contextlib, io, os, sys, tempfile, urllib.request
 from pathlib import Path
 
@@ -7,25 +7,27 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import release
 
 
-def test_number_rc():
-    prev = [{}]   # previous_assets skips releases from before RC numbering
+def test_number_version():
+    prev = [{'puyo2mdlink-rc7.bps': b'P', 'patch.sh': b'sh', 'patch.ps1': b'ps'}]   # the last RC release
 
     def publish(files):
         with tempfile.TemporaryDirectory() as td:
             for name, data in files.items():
                 (Path(td) / name).write_bytes(data)
-            rc = release.number_rc(td, prev[0])
+            ver = release.number_version(td, prev[0])
             new = release.new_files(td, prev[0])
             if new:
                 prev[0] = {f.name: f.read_bytes() for f in Path(td).iterdir()}
-            return rc, new
+            return ver, new
 
     build = {'puyo2mdlink.bps': b'P', 'patch.sh': b'sh', 'patch.ps1': b'ps'}
-    assert publish(build) == (1, ['patch.ps1', 'patch.sh', 'puyo2mdlink-rc1.bps'])
-    assert publish(build) == (1, [])                                   # nothing to publish
-    assert publish(dict(build, **{'patch.sh': b'sh2'})) == (1, ['patch.sh'])  # script fix, same RC
-    assert publish(dict(build, **{'patch.sh': b'sh2', 'puyo2mdlink.bps': b'P2'})) == (2, ['puyo2mdlink-rc2.bps'])
-    print('PASS release candidate numbering')
+    assert publish(build) == ('v1.0', ['puyo2mdlink-v1.0.bps'])        # the RC promotes to v1.0
+    assert publish(build) == ('v1.0', [])                              # nothing to publish
+    assert publish(dict(build, **{'patch.sh': b'sh2'})) == ('v1.0', ['patch.sh'])  # script fix, same version
+    assert publish(dict(build, **{'patch.sh': b'sh2', 'puyo2mdlink.bps': b'P2'})) == ('v1.1', ['puyo2mdlink-v1.1.bps'])
+    prev[0] = {'puyo2mdlink-v1.9.bps': b'P9'}
+    assert publish({'puyo2mdlink.bps': b'P10'}) == ('v1.10', ['puyo2mdlink-v1.10.bps'])   # not v2.0
+    print('PASS version numbering')
 
 
 def test_previous_assets():
@@ -41,7 +43,7 @@ def test_previous_assets():
     try:
         names = ('patch.sh', 'puyo2mdlink-rc1.bps')
         assert release.previous_assets('me/repo', 'r7', 'tok') == {n: f'https://dl/r5/{n}'.encode() for n in names}
-        # re-run of r5: skips r4 (no RC patch, incomplete or from before RC numbering)
+        # re-run of r5: skips r4 (no patch: incomplete)
         assert release.previous_assets('me/repo', 'r5', 'tok') == {n: f'https://dl/r3/{n}'.encode() for n in names}
         assert release.previous_assets('me/repo', 'r2', 'tok') == {}
     finally:
@@ -50,5 +52,5 @@ def test_previous_assets():
 
 
 if __name__ == '__main__':
-    test_number_rc()
+    test_number_version()
     test_previous_assets()

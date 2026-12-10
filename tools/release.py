@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """tools/release.py - Publish a directory of release files to a GitHub Release.
 
-Trimmed from puyopuy2e's tools/release.py (its RC numbering, commit da38eae): the patch is
-published as puyo2mdlink-rcN.bps, and N goes up by one only when the patch differs from the
-previous release's. Only the Python 3 standard library is used. Reads GITHUB_TOKEN from the environment."""
+Trimmed from puyopuy2e's tools/release.py (its version numbering, commit cf10596): the patch is
+published as puyo2mdlink-vX.Y.bps, starting at v1.0 (RC releases before it count as none), and
+Y goes up by one only when the patch differs from the previous release's. Only the Python 3
+standard library is used. Reads GITHUB_TOKEN from the environment."""
 import argparse, json, os, re, subprocess, sys, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
@@ -15,33 +16,39 @@ API_BASE = 'https://api.github.com'
 UPLOAD_BASE = 'https://uploads.github.com'
 HTTP_TIMEOUT = 60
 PATCH = 'puyo2mdlink.bps'
-RC_NAME = re.compile(r'puyo2mdlink-rc(\d+)\.bps')
+PATCH_NAME = re.compile(r'puyo2mdlink-(?:rc\d+|v(\d+)\.(\d+))\.bps')   # rcN: releases before v1.0
 
 
-def number_rc(dist, prev):
-    """Rename dist's puyo2mdlink.bps to puyo2mdlink-rcN.bps. prev is the previous release's
-    {asset name: bytes}; releases from before RC numbering count as none. Returns N."""
-    old = {int(m[1]): data for name, data in prev.items() if (m := RC_NAME.fullmatch(name))}
-    rc = max(old, default=0)
+def number_version(dist, prev):
+    """Rename dist's puyo2mdlink.bps to puyo2mdlink-vX.Y.bps. prev is the previous release's
+    {asset name: bytes}; one without a vX.Y patch (an RC release, or none) makes this v1.0.
+    Returns 'vX.Y'."""
+    old = {(int(m[1]), int(m[2])): data for name, data in prev.items()
+           if (m := PATCH_NAME.fullmatch(name)) and m[1]}
     f = Path(dist) / PATCH
-    rc += old.get(rc) != f.read_bytes()
-    f.rename(f.with_name(f'puyo2mdlink-rc{rc}.bps'))
-    return rc
+    if old:
+        major, minor = max(old)
+        minor += old[major, minor] != f.read_bytes()
+    else:
+        major, minor = 1, 0
+    ver = f'v{major}.{minor}'
+    f.rename(f.with_name(f'puyo2mdlink-{ver}.bps'))
+    return ver
 
 
 def new_files(dist, prev):
     """dist's files that the previous release lacks or has with other bytes (a patcher script
-    fix is published even when the RC does not move)"""
+    fix is published even when the version does not move)"""
     return [f.name for f in sorted(Path(dist).iterdir()) if prev.get(f.name) != f.read_bytes()]
 
 
 def previous_assets(repo, tag, token):
-    """{name: bytes} of the newest published release older than tag that has its RC patch (the
+    """{name: bytes} of the newest published release older than tag that has its patch (the
     patch is uploaded last, so only a complete release has it); {} if none"""
     releases = [r for r in _gh_request('GET', f'{API_BASE}/repos/{repo}/releases?per_page=30', token)
                 if not r.get('draft')]      # newest first; a re-run of an older tag skips the newer ones
     start = next((i + 1 for i, r in enumerate(releases) if r.get('tag_name') == tag), 0)
-    rel = next((r for r in releases[start:] if any(RC_NAME.fullmatch(a['name']) for a in r.get('assets', ()))), None)
+    rel = next((r for r in releases[start:] if any(PATCH_NAME.fullmatch(a['name']) for a in r.get('assets', ()))), None)
     out = {}
     for a in (rel or {}).get('assets', ()):
         with urllib.request.urlopen(a['browser_download_url'], timeout=HTTP_TIMEOUT) as resp:
@@ -151,10 +158,10 @@ def publish_github_release(repo, tag, files, token, title=None, body='', draft=F
         print(f'updated GitHub release {tag} (id={rel["id"]}, draft={rel.get("draft")})')
 
     existing = {a['name']: a['id'] for a in rel.get('assets', ())}
-    # the RC patch goes first and comes back last: only a complete release has it (see previous_assets)
-    for name in [n for n in existing if RC_NAME.fullmatch(n)]:
+    # the patch goes first and comes back last: only a complete release has it (see previous_assets)
+    for name in [n for n in existing if PATCH_NAME.fullmatch(n)]:
         _gh_request('DELETE', f'{API_BASE}/repos/{repo}/releases/assets/{existing.pop(name)}', token)
-    for path in sorted(files, key=lambda f: bool(RC_NAME.fullmatch(os.path.basename(f)))):
+    for path in sorted(files, key=lambda f: bool(PATCH_NAME.fullmatch(os.path.basename(f)))):
         name = os.path.basename(path)
         if name in existing:
             _gh_request('DELETE', f'{API_BASE}/repos/{repo}/releases/assets/{existing[name]}', token)
@@ -184,16 +191,16 @@ def main():
     prev_tag, commits = git_changelog(ROOT)
     try:
         prev = previous_assets(args.repo, args.tag, token)
-        rc = number_rc(args.dir, prev)
+        ver = number_version(args.dir, prev)
         if not new_files(args.dir, prev):
             print('nothing differs from the previous release: nothing to publish')
             return
         files = sorted(str(f) for f in Path(args.dir).iterdir() if f.is_file())
-        title = f'puyo2mdlink RC{rc}'
+        title = f'puyo2mdlink {ver}'
         url = publish_github_release(
             args.repo, args.tag, files, token, title=title,
             body=release_notes(repo=args.repo, tag=args.tag, prev_tag=prev_tag, commits=commits,
-                               patch=f'puyo2mdlink-rc{rc}.bps'),
+                               patch=f'puyo2mdlink-{ver}.bps'),
             draft=args.draft, target=args.target,
         )
     except urllib.error.HTTPError as e:

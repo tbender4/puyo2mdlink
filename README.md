@@ -100,7 +100,7 @@ This was developed with a console-friendly experience in mind.
 
 ## Patching
 
-Download `puyo2mdlink-rcN.bps` (N: the release candidate number), `patch.sh` and `patch.ps1`
+Download `puyo2mdlink-vX.Y.bps` (X.Y: the version number), `patch.sh` and `patch.ps1`
 from the [latest release](https://github.com/tbender4/puyo2mdlink/releases/latest).
 
 Patching the game requires both the original Mega Drive and Arcade C2 ROM files. There is a
@@ -116,12 +116,12 @@ both ROMs in one folder and run:
 
 ```sh
 # Linux / macOS
-sh patch.sh "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-rcN.bps
+sh patch.sh "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-vX.Y.bps
 ```
 
 ```powershell
 # Windows PowerShell
-powershell -ExecutionPolicy Bypass -File .\patch.ps1 "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-rcN.bps
+powershell -ExecutionPolicy Bypass -File .\patch.ps1 "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-vX.Y.bps
 ```
 
 The output is `Puyo Puyo 2 (Japan) (v1.1) [4P Link].md` next to the Mega Drive ROM file.

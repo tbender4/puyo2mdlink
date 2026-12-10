@@ -3,7 +3,7 @@
 # base.bin = the Mega Drive ROM + epr-17241.ic32 + epr-17240.ic31 from the arcade zip, joined.
 # POSIX sh, awk and common tools (od dd head tail gzip mktemp) and unzip.
 # Usage:
-#   ./patch.sh "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-rcN.bps [out.md]
+#   ./patch.sh "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip puyo2mdlink-vX.Y.bps [out.md]
 #   ./patch.sh "Puyo Puyo 2 (Japan) (v1.1).md" puyopuy2.zip --base-only [base.bin]
 #     (writes base.bin only, for applying the .bps with a BPS patcher such as RomPatcher.js)
 set -eu
@@ -35,7 +35,7 @@ case "$BASE_ONLY:$OUT" in
 esac
 
 if [ -z "$MD" ] || [ -z "$ZIP" ] || { [ "$BASE_ONLY" -eq 0 ] && [ -z "$PATCH" ]; }; then
-    echo "Usage: $0 <md rom> <puyopuy2.zip> <puyo2mdlink-rcN.bps> [out.md]" >&2
+    echo "Usage: $0 <md rom> <puyopuy2.zip> <puyo2mdlink-vX.Y.bps> [out.md]" >&2
     echo "       $0 <md rom> <puyopuy2.zip> --base-only [base.bin]" >&2
     exit 2
 fi
