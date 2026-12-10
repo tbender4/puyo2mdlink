@@ -11,8 +11,8 @@ out, but kept much of the code and RAM layout. This project transplants the mode
 
 **[Demonstration video here](https://www.youtube.com/watch?v=xRJfvGR6QDk)**
 
-> **Status:** works in BizHawk and MAME (two linked instances). Not tried on real consoles yet.
-> Feedback welcome, especially from anyone with two Model 1 consoles.
+> **Status:** works on two real Model 1 consoles (see [Real hardware](#real-hardware)), and in
+> BizHawk and MAME (two linked instances).
 
 Download the latest BPS patch and helper scripts (`patch.sh` / `patch.ps1`) from
 [Releases](https://github.com/tbender4/puyo2mdlink/releases). See [Patching](#patching) for the
@@ -28,9 +28,9 @@ This was developed with a console-friendly experience in mind.
 ### LINK toggle
 
 - On the 2P Carbuncle (ふたりでぷよぷよ) in the mode menu, Up / Down toggles LINK mode
-- The sign shows LINK, then WAITING (for the other console), then READY!
-- It shows JOIN! instead of WAITING when the other console is in a 1P game: A pulls it in
-- Once both are ready, A on either console starts
+- Once the consoles are linked, the sign shows (up arrow) LINK: press Up to turn LINK mode on
+- With LINK on, the sign shows WAITING until the other console turns LINK on too. When both consoles are in LINK mode, the sign shows READY!
+- Once both are ready, A on either console starts the game
 - With LINK off, 2P VS is the normal local game
 
 | Press Up to turn it on | Waiting for the other console | Both ready |
@@ -52,12 +52,13 @@ This was developed with a console-friendly experience in mind.
 - Linked games use the options of the master console (the one that was powered on first)
 - The other console's saved options are not overwritten
 
-| B presses Right: the cursor moves on both consoles |
+| Press Right: the cursor moves on both consoles |
 |---|
-| ![Rule select after B's press](screenshots/rule_sync_b.png) |
+| ![Rule select after a press of Right](screenshots/rule_sync_b.png) |
 
 ### Join-in
 
+- It is possible to join another console in the middle of a 1P game.
 - While the other console is in a 1P game, the sign shows JOIN!: press A, and that game gets
   the Mega Drive's challenger banner (乱入されたよ), like the arcade's join-in
 
