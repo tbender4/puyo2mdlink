@@ -729,11 +729,16 @@ match_end_input:
 | Round end sync (copied C2 $de90/$debe, move.b #$4c,$ffa530): whether the
 | match is over ($ffa141 bit 4, from each console's own set counters) is the
 | master's call; its $4c carries the bit and the slave adopts it.
+| Both also end "may pause" ($ffa026): MD $a164 clears it only for a player who
+| lost, so a console whose players all won kept it past the match (Start paused
+| Best Records). Until here pause_gate needs the other console's bit 5 anyway.
 send_4c_master:
+	clr.b	0xffa026
 	move.b	#0x4c,MSG
 	move.b	0xffa141,MSG+1
 	rts
 send_4c_slave:
+	clr.b	0xffa026
 	move.b	#0x4c,MSG
 	btst	#4,0xffa7b9		| argument of the master's $4c (slot c)
 	bne	1f
