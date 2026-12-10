@@ -656,14 +656,17 @@ cursor_send:
 1:	rts
 
 | MD match end countdown (MD $ba94, per frame, a0 = task, timer $28(a0)):
-| in linked 4P the master decides for both consoles, like rule select. Any
-| button on either console = rematch (MD's own path at $bacc: level select,
-| same rule); the master's timer running out = game over for both ($baf8),
-| leaving linked play. Decision on slot 10: $1a rematch, $2a game over. The
-| slave forwards its presses on slot 4 and holds its timer until then.
+| in linked 4P the master decides for both consoles, like rule select. As in
+| 2P VS, Start on either console = rematch (MD: a player's Start at $a900,
+| then $baba takes $bacc: level select, same rule) and A / B / C hurry the
+| countdown ($baac); the master's timer running out = game over for both
+| ($baf8), leaving linked play. Slot 10: $1a rematch, $2a game over, $3a the
+| master hurried (the slave shows it). The slave forwards its presses on slot 4
+| and holds its timer at 1 until the decision.
 	.equ	RXSLOT10, 0xffa7b4
 	.equ	L_CHIME,  0xffa575	| link came up: chime pending
 	.equ	L_LEAVE,  0xffa574	| leave linked 4P once the mailbox is empty
+	.equ	L_KEEP,   0xffa7d5	| match_end_input: presses kept from a busy frame
 match_end_input:
 	move.b	PADS1,d0
 	cmpi.b	#4,0xffa142
@@ -671,18 +674,25 @@ match_end_input:
 	tst.b	LINKFLAG
 	bpl	9f
 	or.b	PADS2,d0
+	andi.b	#0xf0,d0		| A, B, C, Start
+	move.b	d0,d1
+	move.b	d0,d2			| d2 = this console's new presses
+	bsr	hurry
+	or.b	L_KEEP,d0		| presses kept from a busy frame (they hurried then)
+	clr.b	L_KEEP
+	cmpi.b	#0x82,LINKFLAG
+	beq	5f
+| master
 	moveq	#0x0f,d1
 	and.b	RXSLOT4,d1
 	cmpi.b	#4,d1
 	bne	1f
-	or.b	RXSLOT4+1,d0		| the slave's presses, or ours kept from a busy frame
+	move.b	RXSLOT4+1,d1		| the slave's presses
 	clr.b	RXSLOT4
-1:	andi.b	#0x70,d0		| buttons
-	cmpi.b	#0x82,LINKFLAG
-	beq	5f
-| master
-	tst.b	d0
-	bne	2f
+	or.b	d1,d0
+	bsr	hurry
+1:	tst.b	d0
+	bmi	2f			| Start
 	cmpi.w	#1,0x28(a0)
 	bhi	4f
 	moveq	#0x2a,d1		| timer out: game over for both
@@ -694,16 +704,22 @@ match_end_input:
 	bset	#2,REQFLAGS
 	bra	6f
 4:	subq.w	#1,0x28(a0)
+	andi.b	#0x70,d2		| our own A / B / C: the slave's countdown shows it too ($3a)
+	beq	8f
+	btst	#2,REQFLAGS
+	bne	8f
+	move.b	#0x3a,MSG
+	bset	#2,REQFLAGS
 8:	rts
-10:	move.b	#0x04,RXSLOT4		| keep the presses for next frame (slot 4 is
-	move.b	d0,RXSLOT4+1		| free on the slave here, read above on both)
+10:	andi.b	#0x80,d0		| only a Start is worth keeping
+	or.b	d0,L_KEEP
 	rts
 | slave
 5:	tst.b	d0
 	beq	7f
 	btst	#2,REQFLAGS
 	beq	11f
-	bsr	10b
+	or.b	d0,L_KEEP		| mailbox busy: forward next frame
 	bra	7f
 11:	move.b	#0x04,MSG
 	move.b	d0,MSG+1
@@ -717,14 +733,34 @@ match_end_input:
 	bne	8b
 	move.b	RXSLOT10,d1
 	clr.b	RXSLOT10
+	cmpi.b	#0x3a,d1		| the master hurried its countdown
+	bne	6f
+	bsr	hurry
+	bra	7b
 | both: d1 = decision
 6:	clr.b	RXSLOT4
+	clr.b	L_KEEP
 	cmpi.b	#0x1a,d1
 	bne	1f
 	jmp	0xbacc			| rematch
 1:	st	L_LEAVE			| game over: leave linked play once this is sent
 	jmp	0xbaf8
 9:	jmp	0xba9a			| not linked: the MD's own countdown
+
+| d1 = presses: A, B or C cut the countdown to the end of its digit, as MD $baac.
+| One frame above it: the caller's count down lands on the digit, which redraws
+| it (the MD does not count down in that frame), and never 0 (the MD's own check
+| would end the match without the message).
+hurry:
+	andi.b	#0x70,d1
+	beq	1f
+	andi.w	#0xffc0,0x28(a0)
+	addq.w	#1,0x28(a0)
+	movem.l	d0/d2/a0,-(sp)
+	moveq	#0x51,d0
+	jsr	0x1b1b8
+	movem.l	(sp)+,d0/d2/a0
+1:	rts
 
 | Round end sync (copied C2 $de90/$debe, move.b #$4c,$ffa530): whether the
 | match is over ($ffa141 bit 4, from each console's own set counters) is the
@@ -928,8 +964,9 @@ start_pressed:
 	.equ	L_SIGNST, 0xffa57d	| sign state loaded in VRAM, +1 (0 none)
 	.equ	L_GO,     0xffa57e	| 1 master waiting for the answer, 2 pulling, $81 / $82 agreed
 	.equ	L_SENT,   0xffa57f	| last ready state sent ($15 / $35)
-	.equ	L_SIGNTCB, 0xffa55c	| the sign's task (free in C2 and MD)
-| $ffa7c8-$ffa7d5: free in C2 and MD
+	.equ	L_SIGNTCB, 0xffa7c4	| the sign's task (not $ffa55c: the C2 parser, $18514, puts result packets at $ffa54f-5f)
+| $ffa7c4-$ffa7d5: free in C2 and MD
+	.equ	L_RESEND, 0xffa7c8	| link_menu: frames to the next resend, * 4
 	.equ	L_PROBE1, 0xffa7c9	| pad_probe: port 1 TH-low bits 2-3, 0 = a pad is plugged in
 	.equ	L_PROBE2, 0xffa7ca	| port 2
 	.equ	L_MINE,   0xffa7cb	| this console's pads: bit 0 port 1, bit 1 port 2
@@ -995,7 +1032,20 @@ link_menu:
 	jsr	0x1b1b8
 	movem.l	(sp)+,d1-d3/a0-a1
 2:	and.b	L_WANT,d3		| d3 = ready
-	moveq	#0x35,d0		| tell the other console
+	addq.b	#4,L_RESEND		| every 64 frames the state again, for its pads: the other
+	bne	17f			| console may have missed them (not on this menu yet)
+	move.b	d1,d0
+	or.b	d2,d0
+	andi.b	#0xf0,d0		| not when a button needs the mailbox this frame
+	bne	17f
+	tst.b	L_GO
+	bne	17f
+	cmpi.b	#0x55,L_SENT		| a request stays as it is
+	beq	17f
+	cmpi.b	#0x75,L_SENT
+	beq	17f
+	clr.b	L_SENT
+17:	moveq	#0x35,d0		| tell the other console
 	tst.b	d3
 	beq	3f
 	moveq	#0x15,d0
