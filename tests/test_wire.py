@@ -6,7 +6,8 @@ interleaved a few instructions at a time, with the cable modelled pin by pin
 peer's data and strobe in, pull-ups, output polarity from c2link.s).
 
 Checks election, both byte streams in order, VBlank and line-interrupt polls
-interrupting the idle poll, busy frames moved by line interrupts alone, unplug/replug, a console reset and a count above the credit or above 32.
+interrupting the idle poll, busy frames moved by line interrupts alone, unplug/replug,
+last-nibble disconnects on MD, a console reset and a count above the credit or above 32.
 Needs: pip install unicorn.
 usage: test_wire.py [--md ROM] [--arcade puyopuy2.zip] [--c2]
 """
@@ -247,11 +248,79 @@ def check_streams(a, b):
 
 
 def drain(a, b, n=120):
-    frames(a, b, n, traffic=False)
-    for c in (a, b):
-        c.consume()
+    # A full TX ring plus a turn in flight can exceed the 255-byte RX limit.
+    for i in range(n):
+        frames(a, b, 1, traffic=False)
+        for c in (a, b):
+            if c.u16(0xffa52c) == 255 or i == n - 1:
+                c.consume()
     check_streams(a, b)
     assert len(a.got) == len(b.sent) and len(b.got) == len(a.sent), 'bytes still in flight'
+
+
+def check_turn_commit(a, b):
+    s = a.s
+    body = b'\x00\x00\x52'
+
+    def before_last_symbol():
+        b.enqueue(body)
+        for _ in range(256):
+            a.call('link_poll', d7=1)
+            if (a.u8(s['L_PHASE']) == 6 and a.u8(s['L_NIB']) == 1
+                    and not b.u8(s['L_CNT']) and not b.u8(s['L_WAIT'])):
+                return  # B has processed the previous ack, last symbol still unsent
+            b.call('link_poll', d7=1)
+        raise AssertionError('missed final symbol')
+
+    for end in ('unplug', 'reset', 'pass'):
+        a.cable.plugged = True
+        a.reset(); b.reset()
+        for _ in range(300):
+            a.call('link_vbl'); b.call('link_vbl')
+            if (a.flag, b.flag) == (0x81, 0x82):
+                break
+        else:
+            raise AssertionError('failed to elect A as master')
+        a.w16(s['RXHEAD'], 254); a.w16(s['RXTAIL'], 254)  # body wraps the ring
+        before_last_symbol()
+        assert a.u8(s['L_LASTIN']) == 0  # release can mimic the last rising edge
+        if end == 'unplug':
+            a.cable.plugged = False
+        elif end == 'reset':
+            b.reset()
+        else:
+            b.call('link_poll', d7=1)
+        a.call('link_poll', d7=1)
+        assert a.u8(s['L_PHASE']) == 7, 'last edge did not complete the body'
+        assert (a.u16(s['RXHEAD']), a.u16(s['RXCOUNT'])) == (254, 0), end + ': body visible before turn pass'
+        if end != 'pass':
+            for _ in range(s['STALL_MAX'] + 2):
+                a.vblank()
+            assert a.flag == 0 and a.u16(s['RXCOUNT']) == 0, 'drop published a partial turn'
+            continue
+
+        b.call('link_poll', d7=1)
+        a.call('link_poll', d7=1)
+        assert (a.u16(s['RXHEAD']), a.u16(s['RXCOUNT'])) == (1, 3)
+        assert a.u8(s['L_BYTE']) == 252, 'credit must include the new body'
+
+        # The next turn ends on a falling edge. Unplug between the strobe and data reads.
+        before_last_symbol()
+        assert a.u8(s['L_LASTIN']) == 1
+        b.call('link_poll', d7=1)
+        for _ in range(100):
+            a.step_main(1)
+            if not a.u8(s['L_LASTIN']):
+                break
+        else:
+            raise AssertionError('missed falling edge')
+        a.cable.plugged = False
+        a.step_main(500)
+        assert not a.main and (a.u16(s['RXHEAD']), a.u16(s['RXCOUNT'])) == (1, 3)
+        a.consume()
+        assert a.got[-3:] == body
+        a.vblank()
+        assert a.flag == 0, 'strobe changed before ack without a drop'
 
 
 def main():
@@ -363,6 +432,9 @@ def main():
         wait_link(a, b)
         assert {a.flag, b.flag} == {0x81, 0x82}
     print('master collision resolves')
+    if not c2:
+        check_turn_commit(a, b)
+        print('turn pass commits a wrapped body, unplug and reset discard it')
     print('ok')
 
 

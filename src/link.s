@@ -63,8 +63,7 @@
 	bchg	#0,L_TH
 	.endm
 	.macro	IO_RECV
-	moveq	#0x0f,d0
-	and.b	(a0),d0			| re-read: D settled before the strobe
+	WIRE_SAMPLE 0x0f,5
 	bchg	#0,L_TH			| ack
 	move.b	L_TH,d2
 	lsl.b	#6,d2

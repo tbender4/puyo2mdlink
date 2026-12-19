@@ -14,8 +14,9 @@
 |   line); a symbol is put on the data line(s), then the strobe toggles; the
 |   receiver reads the data and toggles its strobe as ack. After the last byte
 |   the owner toggles its strobe once more to pass the turn (the MD also
-|   releases D). credit = sender's free RX ring space, n <= min(32, credit,
-|   pending TX).
+|   releases D). The MD receiver publishes the body only on that extra edge.
+|   One stray edge cannot both finish a symbol and pass the turn.
+|   credit = sender's free RX ring space, n <= min(32, peer credit, pending TX).
 |
 | The including file defines these macros before expanding WIRE_CORE and
 | WIRE_HINT (names "TH"/"TR" = our strobe out / the peer's strobe in):
@@ -58,7 +59,7 @@
 	.equ	L_LOCK,   0xffa561	| bit7: poll running
 	.equ	L_TH,     0xffa562	| our TH level, 0/1 (kept up to date by the MD only)
 	.equ	L_LASTIN, 0xffa563	| last TR level seen
-	.equ	L_TIMER,  0xffa564	| word
+	.equ	L_TIMER,  0xffa564	| word, election only
 	.equ	L_PHASE,  0xffa566	| 0-2 send credit/count/body, 4-6 receive, 7 wait turn
 	.equ	L_NIB,    0xffa567	| symbol of the current byte (MD: 0/1 nibble, C2: bit 0-7)
 	.equ	L_CNT,    0xffa568	| body bytes left
@@ -84,6 +85,16 @@
 	.equ	QUIET,     STALL_MAX+30	| TH high this long before any re-election
 	.equ	VDP_HV,    0xc00008	| HV counter (MD and C2), backoff entropy
 
+| Sample data and strobe together. A release between reads can look like a turn pass.
+	.macro	WIRE_SAMPLE data_mask, strobe
+	moveq	#(\data_mask)+(1<<\strobe),d0
+	and.b	(a0),d0
+	lsl.b	#\strobe,d1		| strobe level from IO_TR_A0
+	eor.b	d1,d0			| a matching strobe leaves just the data
+	btst	#\strobe,d0
+	bne	rx_bad
+	.endm
+
 | line interrupt (vector $70): poll every HINT_LINES lines, so bytes move
 | while the game is busy and not only when both sides idle at once.
 | Fast exit while only waiting on the peer (TR unchanged and nothing of ours to
@@ -105,6 +116,9 @@ hint_hook:
 	.endm
 
 	.macro	WIRE_CORE
+	.ifdef	IO_CTRL			| Mega Drive EXT port
+	.equ	L_PENDING,L_TIMER	| while linked: unpublished RX bytes (word, 0-32)
+	.endif
 | ---- VBlank: election, stall watchdog --------------------------------
 link_vbl:
 	moveq	#0,d0
@@ -292,6 +306,11 @@ rx_step:
 	cmpi.b	#7,L_PHASE
 	bne	1f
 	IO_SET_TX_A0			| turn passed to us
+	.ifdef	L_PENDING
+	move.w	L_PENDING,d0
+	add.b	d0,RXHEAD+1
+	add.w	d0,RXCOUNT		| publish before start_byte computes credit
+	.endif
 	clr.b	L_PHASE
 	bsr	start_byte
 	bra	poll_loop
@@ -301,17 +320,27 @@ rx_step:
 	bcs	3f
 	beq	4f
 	lea	RXRING,a1		| phase 6: body byte
+	.ifdef	L_PENDING
+	move.w	L_PENDING,d2
+	add.b	RXHEAD+1,d2		| wrap in the ring without moving the public head
+	move.b	d0,(a1,d2.w)
+	addq.w	#1,L_PENDING
+	.else
 	move.w	RXHEAD,d2
 	move.b	d0,(a1,d2.w)
 	addq.b	#1,RXHEAD+1
 	addq.w	#1,RXCOUNT
+	.endif
 	subq.b	#1,L_CNT
 	bne	poll_loop
 	bra	5f
 3:	move.b	d0,L_CREDIT		| phase 4
 	addq.b	#1,L_PHASE
 	bra	poll_loop
-4:	move.b	d0,L_CNT		| phase 5
+4:	.ifdef	L_PENDING
+	clr.w	L_PENDING		| phase 5, including an empty turn
+	.endif
+	move.b	d0,L_CNT
 	beq	5f
 	cmpi.w	#32,d0
 	bhi	6f			| over 32: wire out of step
@@ -321,6 +350,9 @@ rx_step:
 	bhi	6f			| more than our free space
 	addq.b	#1,L_PHASE
 	bra	poll_loop
+	.ifdef	L_PENDING
+rx_bad:
+	.endif
 6:	move.b	#ST_KILL,L_STATE	| VBlank drops the link
 	bra	poll_loop
 5:	move.b	#7,L_PHASE

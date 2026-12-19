@@ -41,7 +41,7 @@ end
 
 local function peer_reset(state)
 	v = { state = state, th = 1, drive = false, dval = 0, lastin = 1, phase = 4,
-		nib = 0, byte = 0, cnt = 0, credit = 0, outq = {}, inbuf = {},
+		nib = 0, byte = 0, cnt = 0, credit = 0, outq = {}, inbuf = {}, ready = 0,
 		frames = 0, deferred = false, idle_in = false, silent = 0 }
 end
 
@@ -99,6 +99,7 @@ local function on_th_edge(th)
 		return
 	end
 	if v.phase == 7 then                   -- turn passed to us
+		v.ready = #v.inbuf                 -- only completed turns may reach the journal
 		-- nothing to say and the console had nothing either: answer at the
 		-- next frame so idle ping-pong costs one exchange per frame
 		if #v.outq == 0 and v.idle_in then v.deferred = true else take_turn() end
@@ -181,10 +182,11 @@ local function do_frame()
 		end
 		for _, b in ipairs(link.queue) do v.outq[#v.outq + 1] = b end
 		link.queue = {}
-		while #v.inbuf > 0 do
-			local n = math.min(#v.inbuf, 255)
+		while v.ready > 0 do
+			local n = math.min(v.ready, 255)
 			local chunk = string.char(table.unpack(v.inbuf, 1, n))
 			if link:send(chunk) ~= n then break end
+			v.ready = v.ready - n
 			v.inbuf = { table.unpack(v.inbuf, n + 1) }
 		end
 		if v.deferred then take_turn() end

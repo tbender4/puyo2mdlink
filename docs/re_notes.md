@@ -85,3 +85,22 @@ So the round flow needs the gameplay gaps (`$532e`, `$627e-$65e6`, `$7f0e-$802e`
 the lobby (`$188fc`) and rule select (`$237b8` gap, horizontal 3-rule carousel) are arcade screens the
 MD needs its own small replacement for (end state: slot 3 at `$93`, slot 4 at `$84`,
 `$ffa13e` = 4, `$ffa13f` = `$0f`).
+
+## Wire: known limits (from the PC bridge review)
+- **Watchdog, MD:** `$ffa504` rises 1 per frame and the heartbeat clears it about every
+  30 frames (MAME `megadrij`, two linked instances, 2026-12-03). The limit is the copied
+  C2 parser's `cmpi.w #$4b0` at `$18398`: no peer packet for 1200 frames (20 s NTSC,
+  24 s PAL) drops the link, as on the C2 (watchdog at 1200 about 19.6 s after the peer reset,
+  puyo2link `COMM_PROTOCOL_SPEC.md:1271-1273`).
+- **Disconnect during a transfer.** In the old driver, unplugging just before the
+  last symbol of `0x52` exposed `0x5f` on MD in the Unicorn model.
+  The parser checks the sequence byte only (`$183ee-$183f8`).
+  The MD driver checks that the strobe still matches when sampling data. A mismatch
+  drops the link. It advances `RXHEAD` and `RXCOUNT` only on the turn-pass edge.
+  The MD MAME plugin waits for the same edge before forwarding bytes.
+  One stray edge cannot both finish a byte and pass the turn. Multiple edges
+  during a power cycle and the actual pin levels on disconnect remain untested.
+- **Peer switched off (untested):** an off console or board may hold the strobe input low,
+  which the election reads as present: link, stall drop, quiet, repeat, about every 9 s.
+  Not tested on the MD consoles either (dropped from `docs/cable.md` on 2026-12-10).
+  Check for backfeeding before attempting any powered-off peer test.

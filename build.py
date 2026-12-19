@@ -2,7 +2,7 @@
 """Build Puyo Puyo 2 (Mega Drive) with the 4-player EXT-port link.
 
 usage: build.py [--md ROM] [--arcade puyopuy2.zip] [-o OUT] [--bps [PATCH]]
-       build.py --assemble   (after editing src/link.s)
+       build.py --assemble   (after editing src/link.s or src/wire.s)
 
 The build itself needs only Python: src/link.s is assembled ahead of time into
 src/link.bin and src/link_syms.json, with zeros where the tiles drawn from the

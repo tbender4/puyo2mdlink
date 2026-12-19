@@ -11,8 +11,8 @@ out, but kept much of the code and RAM layout. This project transplants the mode
 
 **[Demonstration video here](https://www.youtube.com/watch?v=xRJfvGR6QDk)**
 
-> **Status:** works on two real Model 1 consoles (see [Real hardware](#real-hardware)), and in
-> BizHawk and MAME (two linked instances).
+> The released Mega Drive build works on two [Model 1 consoles](#real-hardware)
+> and in linked instances of BizHawk and MAME.
 
 Download the latest BPS patch and helper scripts (`patch.sh` / `patch.ps1`) from
 [Releases](https://github.com/tbender4/puyo2mdlink/releases). See [Patching](#patching) for the
@@ -166,10 +166,9 @@ For releases, use `--bps` to write the patch described in [Patching](#patching) 
 `out/puyo2mdlink.bps`.
 
 ### A note on the 68000 code
-The link code in `src/link.s` is already assembled into `src/link.bin` and
-`src/link_syms.json`, so building does not need an assembler. If editing `src/link.s`,
-run `python3 build.py --assemble` to update them; this requires `binutils-m68k-linux-gnu` to
-be installed.
+Normal builds use the included `src/link.bin` and `src/link_syms.json`.
+After editing `src/link.s` or `src/wire.s`, run `python3 build.py --assemble`
+before building the ROM. This requires `binutils-m68k-linux-gnu`.
 
 ## Play in BizHawk
 
@@ -213,7 +212,9 @@ A PowerShell script is provided to play this game over two instances of BizHawk:
 
 ## Real hardware
 
-Works on two Model 1 consoles. See this page for creating a cable: [docs/cable.md](docs/cable.md).
+The released Mega Drive build was tested on two Model 1 consoles with the
+[EXT cable](docs/cable.md). The latest MD disconnect fix has only been
+tested in emulation.
 
 The Sega C2 backport build is untested.
 
