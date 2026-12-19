@@ -7,7 +7,7 @@ peer's data and strobe in, pull-ups, output polarity from c2link.s).
 
 Checks election, both byte streams in order, VBlank and line-interrupt polls
 interrupting the idle poll, busy frames moved by line interrupts alone, unplug/replug,
-last-nibble disconnects on MD, a console reset and a count above the credit or above 32.
+last-symbol disconnects, a console reset and a count above the credit or above 32.
 Needs: pip install unicorn.
 usage: test_wire.py [--md ROM] [--arcade puyopuy2.zip] [--c2]
 """
@@ -258,7 +258,7 @@ def drain(a, b, n=120):
     assert len(a.got) == len(b.sent) and len(b.got) == len(a.sent), 'bytes still in flight'
 
 
-def check_turn_commit(a, b):
+def check_turn_commit(a, b, c2):
     s = a.s
     body = b'\x00\x00\x52'
 
@@ -266,7 +266,7 @@ def check_turn_commit(a, b):
         b.enqueue(body)
         for _ in range(256):
             a.call('link_poll', d7=1)
-            if (a.u8(s['L_PHASE']) == 6 and a.u8(s['L_NIB']) == 1
+            if (a.u8(s['L_PHASE']) == 6 and a.u8(s['L_NIB']) == (7 if c2 else 1)
                     and not b.u8(s['L_CNT']) and not b.u8(s['L_WAIT'])):
                 return  # B has processed the previous ack, last symbol still unsent
             b.call('link_poll', d7=1)
@@ -432,9 +432,8 @@ def main():
         wait_link(a, b)
         assert {a.flag, b.flag} == {0x81, 0x82}
     print('master collision resolves')
-    if not c2:
-        check_turn_commit(a, b)
-        print('turn pass commits a wrapped body, unplug and reset discard it')
+    check_turn_commit(a, b, c2)
+    print('turn pass commits a wrapped body, unplug and reset discard it')
     print('ok')
 
 

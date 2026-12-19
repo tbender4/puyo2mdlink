@@ -11,13 +11,12 @@
 	.include "wire.s"
 
 	.equ	PORTC, 0x840005		| inputs
-	.equ	PORTD, 0x840007		| outputs, shared with the coin meters (bits 0-3)
+	.equ	PORTD, 0x840007		| outputs, shared with coin meters (0-1) and lockouts (2-3)
 	.equ	DIN,  0			| PC0, CN2 pin 2
 	.equ	SIN,  1			| PC1, CN2 pin 3
 	.equ	DOUT, 5			| PD5, CN2 pin 10
 	.equ	SOUT, 4			| PD4, CN2 pin 11
-| Output polarity: 1 = a written 1 pulls the pin low (open-collector driver, the
-| "A1603C"). Unverified: set it from a measurement of a real board's CN2.
+| OUT_INV = 1 assumes a written 1 pulls the pin low. Verify both states on CN2.
 	.equ	OUT_INV, 1
 	.equ	HINT_LINES, 8		| line interrupt poll interval: real 4P traffic peaks at 80 of 255 ring bytes
 	.equ	HINT_STEPS, 2		| poll steps per line interrupt
@@ -79,8 +78,7 @@
 	bchg	#SOUT,2(a0)		| then the strobe
 	.endm
 	.macro	IO_RECV
-	moveq	#1<<DIN,d0
-	and.b	(a0),d0			| re-read: data settled before the strobe
+	WIRE_SAMPLE (1<<DIN),SIN
 	bchg	#SOUT,2(a0)		| ack
 	move.b	L_BYTE,d2
 	add.b	d2,d2

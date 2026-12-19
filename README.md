@@ -169,6 +169,7 @@ For releases, use `--bps` to write the patch described in [Patching](#patching) 
 Normal builds use the included `src/link.bin` and `src/link_syms.json`.
 After editing `src/link.s` or `src/wire.s`, run `python3 build.py --assemble`
 before building the ROM. This requires `binutils-m68k-linux-gnu`.
+Changes to `src/wire.s` also need a [C2 rebuild](docs/c2_notes.md#building).
 
 ## Play in BizHawk
 
@@ -213,10 +214,8 @@ A PowerShell script is provided to play this game over two instances of BizHawk:
 ## Real hardware
 
 The released Mega Drive build was tested on two Model 1 consoles with the
-[EXT cable](docs/cable.md). The latest MD disconnect fix has only been
-tested in emulation.
-
-The Sega C2 backport build is untested.
+[EXT cable](docs/cable.md). The latest disconnect fix and the Sega C2 backport
+have only been tested in emulation.
 
 ## Test
 
@@ -224,6 +223,7 @@ The Sega C2 backport build is untested.
 python tests/test_build.py   # copied arcade code relocated, link.bin up to date (needs capstone)
 python tests/test_bps.py     # release patch round trip, no arcade bytes in it
 python tests/test_wire.py    # two consoles on one cable, instruction-interleaved (needs unicorn)
+python tests/test_wire.py --c2   # same checks on two simulated C2 boards
 ```
 
 Technical notes:

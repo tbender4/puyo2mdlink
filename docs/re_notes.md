@@ -93,11 +93,11 @@ MD needs its own small replacement for (end state: slot 3 at `$93`, slot 4 at `$
   24 s PAL) drops the link, as on the C2 (watchdog at 1200 about 19.6 s after the peer reset,
   puyo2link `COMM_PROTOCOL_SPEC.md:1271-1273`).
 - **Disconnect during a transfer.** In the old driver, unplugging just before the
-  last symbol of `0x52` exposed `0x5f` on MD in the Unicorn model.
+  last symbol of `0x52` exposed `0x53` on C2 and `0x5f` on MD in the Unicorn model.
   The parser checks the sequence byte only (`$183ee-$183f8`).
-  The MD driver checks that the strobe still matches when sampling data. A mismatch
-  drops the link. It advances `RXHEAD` and `RXCOUNT` only on the turn-pass edge.
-  The MD MAME plugin waits for the same edge before forwarding bytes.
+  Both builds check that the strobe still matches when sampling data. A mismatch
+  drops the link. They advance `RXHEAD` and `RXCOUNT` only on the turn-pass edge.
+  The MAME plugins wait for the same edge before forwarding bytes.
   One stray edge cannot both finish a byte and pass the turn. Multiple edges
   during a power cycle and the actual pin levels on disconnect remain untested.
 - **Peer switched off (untested):** an off console or board may hold the strobe input low,

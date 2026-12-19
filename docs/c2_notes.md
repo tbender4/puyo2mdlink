@@ -2,16 +2,15 @@
 
 Two real Sega C2 boards running *Puyo Puyo 2* 4-player link with **no link daughterboard.**
 Instead, this patch makes the game talk to the other board through the CN2 connector.
-A 5-wire cable between the two boards' CN2 is all it needs.
+The proposed cable uses five wires.
 
-> **Status:** tested in MAME only, **not yet on real boards**.
->
-> **TODO:** board check (output polarity) and cable resistors.
+> **Hardware unverified.** The patch works in emulation. Hold off on burning the link
+> EPROMs or connecting boards until the pinout, polarity, levels and timing are checked.
 
 ## Chips
 
-On each board, replace the two program EPROMs, labeled EPR-17241 (socket IC32) and EPR-17240
-(IC31), with 27C040 EPROMs burned with this project's build. MAME names them `epr-17241.ic32`
+The build targets two 27C040 program EPROMs per board, EPR-17241 (socket IC32) and EPR-17240
+(IC31). MAME names them `epr-17241.ic32`
 and `epr-17240.ic31`. Only the Japanese program ROMs are supported for now.
 
 ![C2 board with the patched EPROMs in IC32 and IC31, the originals below it](../screenshots/c2_board.jpg)
@@ -24,9 +23,13 @@ Put `puyopuy2.zip` (the MAME set) next to `build_c2.py` and run:
 python3 build_c2.py
 ```
 
-The output is `out/c2/epr-17241.ic32` and `out/c2/epr-17240.ic31`, ready to burn, and
+The output is `out/c2/epr-17241.ic32` and `out/c2/epr-17240.ic31`, plus
 `out/c2/puyopuy2.zip`, the MAME set with those two chips in it (for MAME and BizHawk). Use
 `--arcade PATH` for a zip elsewhere.
+
+After editing `src/c2link.s` or `src/wire.s`, run `python3 build_c2.py --assemble`
+before building. Changes to `src/wire.s` also need `python3 build.py --assemble`
+for the Mega Drive. Both commands use GNU m68k binutils.
 
 `python3 build_c2.py --bps` also writes `out/puyo2c2link.zip` as a redistributable patch release
 (`epr-17241.ic32.bps`, `epr-17240.ic31.bps`). Apply each to the matching file extracted from
@@ -65,11 +68,21 @@ The Mega Drive launcher runs the C2 build on BizHawk's MAME core:
 
 ### Cable
 
-CN2 is a 12-pin JST NH (2.5 mm pitch) right-angle header. Parts:
+On the photographed 171-5992A, CN2 is the 12-pin right-angle header beside JAMMA.
+Pin 1 is at the end away from JAMMA. The eight visible signal traces run to the FLT
+row. Pitch looks close to 2.5 mm. Check pitch and housing fit on your board.
+The [close-up of IC2 and IC3](../screenshots/c2_drivers.png) shows the A1603C markings.
+
+![CN2 on a 171-5992A board, front left, rear copper (mirrored) right](../screenshots/c2_cn2.png)
+
+Candidate parts ([JST NH dimensions](https://www.jst.co.uk/downloads/series/eNH_1.pdf#page=2))
 
 - 2 x JST H12P-SHF-AA housings
 - SHF-001T-0.8BS crimp contacts (AWG 28 to 22, insulation 1.2 to 1.7 mm)
 - Stranded 24 AWG UL1007 wire
+
+Proposed connections only. Cable resistors and power sequencing are still open.
+Never hot-plug CN2 or assume it is safe to leave one board powered off.
 
 | Board A | Board B |
 |---|---|
@@ -79,13 +92,13 @@ CN2 is a 12-pin JST NH (2.5 mm pitch) right-angle header. Parts:
 | pin 2 (data in) | pin 10 (data out) |
 | pin 3 (strobe in) | pin 11 (strobe out) |
 
-### Checking the link
+### Expected link behaviour in emulation
 
 - The game's TEST MODE communication check shows NG until the two boards are linked, then OK
 - The link comes up about 5 seconds after power-on (the boards wait so that a board still
   linked from before can time out). **Coin up after that**, or the game starts a local game
-- If a board resets or the cable is pulled, the other drops the link after about 4 seconds
-  and both relink
+- After about 4 seconds without progress the driver drops the link. Both sides can
+  elect again once communication resumes.
 
 ## Test
 
@@ -93,4 +106,6 @@ CN2 is a 12-pin JST NH (2.5 mm pitch) right-angle header. Parts:
 python tests/test_wire.py --c2   # two simulated C2 boards on one cable
 ```
 
+The wire test covers a disconnect before the last bit and between the strobe
+and data reads. It assumes ideal pull-ups and the configured output polarity.
 `tests/test_build.py` also checks the C2 build.

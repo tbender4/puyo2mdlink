@@ -14,7 +14,7 @@
 |   line); a symbol is put on the data line(s), then the strobe toggles; the
 |   receiver reads the data and toggles its strobe as ack. After the last byte
 |   the owner toggles its strobe once more to pass the turn (the MD also
-|   releases D). The MD receiver publishes the body only on that extra edge.
+|   releases D). The receiver publishes the body only on that extra edge.
 |   One stray edge cannot both finish a symbol and pass the turn.
 |   credit = sender's free RX ring space, n <= min(32, peer credit, pending TX).
 |
@@ -60,6 +60,7 @@
 	.equ	L_TH,     0xffa562	| our TH level, 0/1 (kept up to date by the MD only)
 	.equ	L_LASTIN, 0xffa563	| last TR level seen
 	.equ	L_TIMER,  0xffa564	| word, election only
+	.equ	L_PENDING,L_TIMER	| while linked: unpublished RX bytes (word, 0-32)
 	.equ	L_PHASE,  0xffa566	| 0-2 send credit/count/body, 4-6 receive, 7 wait turn
 	.equ	L_NIB,    0xffa567	| symbol of the current byte (MD: 0/1 nibble, C2: bit 0-7)
 	.equ	L_CNT,    0xffa568	| body bytes left
@@ -116,9 +117,6 @@ hint_hook:
 	.endm
 
 	.macro	WIRE_CORE
-	.ifdef	IO_CTRL			| Mega Drive EXT port
-	.equ	L_PENDING,L_TIMER	| while linked: unpublished RX bytes (word, 0-32)
-	.endif
 | ---- VBlank: election, stall watchdog --------------------------------
 link_vbl:
 	moveq	#0,d0
@@ -306,11 +304,9 @@ rx_step:
 	cmpi.b	#7,L_PHASE
 	bne	1f
 	IO_SET_TX_A0			| turn passed to us
-	.ifdef	L_PENDING
 	move.w	L_PENDING,d0
 	add.b	d0,RXHEAD+1
 	add.w	d0,RXCOUNT		| publish before start_byte computes credit
-	.endif
 	clr.b	L_PHASE
 	bsr	start_byte
 	bra	poll_loop
@@ -320,40 +316,29 @@ rx_step:
 	bcs	3f
 	beq	4f
 	lea	RXRING,a1		| phase 6: body byte
-	.ifdef	L_PENDING
 	move.w	L_PENDING,d2
 	add.b	RXHEAD+1,d2		| wrap in the ring without moving the public head
 	move.b	d0,(a1,d2.w)
 	addq.w	#1,L_PENDING
-	.else
-	move.w	RXHEAD,d2
-	move.b	d0,(a1,d2.w)
-	addq.b	#1,RXHEAD+1
-	addq.w	#1,RXCOUNT
-	.endif
 	subq.b	#1,L_CNT
 	bne	poll_loop
 	bra	5f
 3:	move.b	d0,L_CREDIT		| phase 4
 	addq.b	#1,L_PHASE
 	bra	poll_loop
-4:	.ifdef	L_PENDING
-	clr.w	L_PENDING		| phase 5, including an empty turn
-	.endif
+4:	clr.w	L_PENDING		| phase 5, including an empty turn
 	move.b	d0,L_CNT
 	beq	5f
 	cmpi.w	#32,d0
-	bhi	6f			| over 32: wire out of step
+	bhi	rx_bad			| over 32: wire out of step
 	move.w	#255,d2
 	sub.w	RXCOUNT,d2
 	cmp.w	d2,d0
-	bhi	6f			| more than our free space
+	bhi	rx_bad			| more than our free space
 	addq.b	#1,L_PHASE
 	bra	poll_loop
-	.ifdef	L_PENDING
 rx_bad:
-	.endif
-6:	move.b	#ST_KILL,L_STATE	| VBlank drops the link
+	move.b	#ST_KILL,L_STATE	| VBlank drops the link
 	bra	poll_loop
 5:	move.b	#7,L_PHASE
 	bra	poll_loop
